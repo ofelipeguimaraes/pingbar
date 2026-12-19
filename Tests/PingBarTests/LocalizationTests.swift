@@ -37,8 +37,8 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(L10n.percent(5.4, language: .english), "5.4")
     }
 
-    func testMenuSettingsTitle() {
-        XCTAssertEqual(L10n.text(.menuSettings, language: .english), "Settings…")
-        XCTAssertEqual(L10n.text(.menuSettings, language: .portuguese), "Configurações…")
+    func testSystemDefaultColorTitle() {
+        XCTAssertEqual(L10n.text(.appearanceColorMono, language: .english), "System default")
+        XCTAssertEqual(L10n.text(.appearanceColorMono, language: .portuguese), "Padrão do sistema")
     }
 }

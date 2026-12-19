@@ -75,6 +75,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             currentDNS: { [unowned self] in
                 self.currentDNSSummary(from: NetworkUtilities.currentDNSResolvers())
             },
+            readResolvers: { NetworkUtilities.currentDNSResolvers() },
             applyDNS: { [unowned self] address in self.applyDNS(address) },
             quit: { NSApplication.shared.terminate(nil) }
         )
@@ -209,31 +210,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
     }
 
-    // MARK: - Status tab text
+    // MARK: - Status tab
 
     private func statusSnapshot() -> StatusSnapshot {
-        let pings = pingManager.recentPings
         let tracker = pingManager.lossTracker
-        let interfaces: [String]? = shouldShowNetworkInterfaces()
-            ? NetworkUtilities.localInterfaceAddresses().map { "\($0.0): \($0.1)" }
-            : nil
         return StatusSnapshot(
             headline: hoverStatus(),
-            trend: graphTitle(for: pings),
-            stats: statsTitle(for: pings),
-            loss: packetLossTitle(
-                lossPercent: tracker.lossPercent,
-                active: pingManager.packetLossMode == .active,
-                sampleCount: tracker.sampleCount,
-                windowSize: pingManager.packetLossWindowSize
+            icon: .init(
+                latencyMs: latestLatencyMs,
+                pingStatus: hasPingResult ? latestPingStatus : .good,
+                lossLevel: tracker.level,
+                hasEnoughLossSamples: tracker.hasEnoughSamples
             ),
-            interfaces: interfaces.map { $0.isEmpty ? [L10n.text(.statusNoInterfaces)] : $0 },
-            dns: currentDNSSummary(from: NetworkUtilities.currentDNSResolvers())
+            pings: pingManager.recentPings,
+            lossPercent: tracker.lossPercent,
+            lossSamples: tracker.sampleCount,
+            interfaces: UserDefaults.standard.showNetworkInterfaces
+                ? NetworkUtilities.localInterfaceAddresses().map { (name: $0.0, address: $0.1) }
+                : nil,
+            dnsServers: currentDNSSummary(from: NetworkUtilities.currentDNSResolvers()),
+            host: NetworkSettings.load().hostName
         )
-    }
-
-    func shouldShowNetworkInterfaces() -> Bool {
-        return UserDefaults.standard.showNetworkInterfaces
     }
 
     func currentDNSSummary(from resolvers: [String], language: AppLanguage = AppLanguage.resolved()) -> String {
@@ -247,43 +244,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return "\(shown) " + L10n.format(.statusMore, names.count - maxShown, language: language)
         }
         return names.joined(separator: ", ")
-    }
-
-    func graphTitle(for pings: [Int], language: AppLanguage = AppLanguage.resolved()) -> String {
-        guard !pings.isEmpty else { return "" }
-        let spark = SparklineRenderer.renderSparkline(pings: pings)
-        return "\(L10n.text(.statusTrend, language: language))  \(spark)"
-    }
-
-    func statsTitle(for pings: [Int], language: AppLanguage = AppLanguage.resolved()) -> String {
-        guard !pings.isEmpty else { return "" }
-        let avg = pings.reduce(0, +) / pings.count
-        let sorted = pings.sorted()
-        let minPing = sorted.first ?? 0
-        let maxPing = sorted.last ?? 0
-        let median: Int
-        if sorted.count.isMultiple(of: 2) {
-            let upperMiddle = sorted.count / 2
-            median = (sorted[upperMiddle - 1] + sorted[upperMiddle]) / 2
-        } else {
-            median = sorted[sorted.count / 2]
-        }
-        return L10n.format(.statusStats, avg, median, minPing, maxPing, language: language)
-    }
-
-    func packetLossTitle(
-        lossPercent: Double,
-        active: Bool,
-        sampleCount: Int,
-        windowSize: Int,
-        language: AppLanguage = AppLanguage.resolved()
-    ) -> String {
-        guard sampleCount > 0 else { return "" }
-        let mode = L10n.text(active ? .statusModeActive : .statusModePassive, language: language)
-        return L10n.format(
-            .statusLoss, L10n.percent(lossPercent, language: language), mode, sampleCount, windowSize,
-            language: language
-        )
     }
 }
 
