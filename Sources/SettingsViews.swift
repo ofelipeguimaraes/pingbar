@@ -129,6 +129,26 @@ struct DialImage: View {
     }
 }
 
+/// The original PingBar ring icon, for the Appearance preview.
+struct ClassicImage: View {
+    var input: DialIconRenderer.Input
+    var height: CGFloat
+
+    var body: some View {
+        Image(nsImage: StatusIconRenderer.render(
+            latencyMs: input.latencyMs,
+            lossLevel: input.lossLevel,
+            pingStatus: input.pingStatus,
+            hasEnoughLossSamples: input.hasEnoughLossSamples
+        ))
+        .resizable()
+        .interpolation(.high)
+        .aspectRatio(1, contentMode: .fit)
+        .frame(width: height * DialIconRenderer.imageSize.width / DialIconRenderer.imageSize.height,
+               height: height)
+    }
+}
+
 // MARK: - Status
 
 struct StatusView: View {
@@ -333,10 +353,13 @@ struct AppearanceView: View {
                 SettingsRow(title: L10n.text(.appearancePreview), showsDivider: false) {
                     HStack(spacing: 18) {
                         ForEach(Array(previews.enumerated()), id: \.offset) { _, input in
-                            DialImage(input: input, colors: colors, height: 22)
+                            if iconStyle == IconStyle.classic.rawValue {
+                                ClassicImage(input: input, height: 22)
+                            } else {
+                                DialImage(input: input, colors: colors, height: 22)
+                            }
                         }
                     }
-                    .opacity(iconStyle == IconStyle.dial.rawValue ? 1 : 0.35)
                 }
             }
             SettingsSection(title: L10n.text(.appearanceGeneralSection)) {
