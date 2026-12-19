@@ -17,8 +17,8 @@ of that and changes only how it looks and feels on the Mac.
 
 - **Everything is in English**: commit messages (title and body), code comments, docs and tests.
   Never any other language. This repository is public.
-- **UI text** is written in English in the code and translated to Brazilian Portuguese (`pt-BR`)
-  through localization files. Never hard-code Portuguese strings in Swift.
+- **UI text** lives in `Sources/Localization.swift`, in English and Brazilian Portuguese (`pt-BR`).
+  UI code only calls `L10n`, never a literal string.
 - Every change of ours is its own small commit on `main`, with a test where the code has tests.
 - Keep our changes small and isolated, so upstream updates merge cleanly.
 - Keep credentials and private infrastructure details out of tracked files.

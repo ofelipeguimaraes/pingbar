@@ -7,8 +7,9 @@ This is Felipe Guimarães's fork of PingBar. Read [`FORK.md`](FORK.md) before ch
 - **Commit messages are always 100% in English**, title and body, never in any other language.
   Use the conventional format `type: short description` (`feat`, `fix`, `docs`, `refactor`,
   `test`, `chore`, `style`, `perf`), first line at most 72 characters.
-- Code, comments, docs and tests are in English too. UI strings are English in code, with a
-  `pt-BR` translation in the localization files.
+- Code, comments, docs and tests are in English too. Every UI string lives in
+  `Sources/Localization.swift`, in English and Brazilian Portuguese; UI code only calls `L10n`.
+  `LocalizationTests` fails when a key misses a language.
 - Conversation with Felipe stays in Brazilian Portuguese.
 
 ## Workflow

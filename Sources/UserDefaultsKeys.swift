@@ -19,6 +19,12 @@ enum UserDefaultsKey {
     static let packetLossBadThreshold = "PacketLossBadThreshold"
     static let packetLossProbeInterval = "PacketLossProbeInterval"
     static let packetLossBurstSize = "PacketLossBurstSize"
+
+    // Fork: appearance and language
+    static let iconStyle = "IconStyle"
+    static let dialColors = "DialColors"
+    static let appLanguage = "AppLanguage"
+    static let migratedFromOriginal = "MigratedFromOriginalPingBar"
 }
 
 extension UserDefaults {
