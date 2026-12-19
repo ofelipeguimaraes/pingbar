@@ -42,6 +42,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         for (view, key, symbol) in items {
             let host = NSHostingController(rootView: view)
             host.sizingOptions = [.preferredContentSize]
+            host.title = L10n.text(key)   // NSTabViewController uses it as the window title
             let item = NSTabViewItem(viewController: host)
             item.label = L10n.text(key)
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: item.label)
