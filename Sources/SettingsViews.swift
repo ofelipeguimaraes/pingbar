@@ -391,9 +391,17 @@ struct NetworkView: View {
             .fixedSize()
             .frame(maxWidth: .infinity)
 
-            switch page {
-            case .ping: pingPage
-            case .loss: lossPage
+            // Both pages stay laid out so the pane keeps the taller one's height:
+            // switching sub-tabs never resizes the window.
+            ZStack(alignment: .top) {
+                pingPage
+                    .opacity(page == .ping ? 1 : 0)
+                    .allowsHitTesting(page == .ping)
+                    .accessibilityHidden(page != .ping)
+                lossPage
+                    .opacity(page == .loss ? 1 : 0)
+                    .allowsHitTesting(page == .loss)
+                    .accessibilityHidden(page != .loss)
             }
 
             Text(L10n.text(.netAutoSave))
