@@ -6,24 +6,23 @@ import Security
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var pingManager: PingManager!
-    private var pingMenuItem: NSMenuItem?
-    private var packetLossMenuItem: NSMenuItem?
-    private var preferencesWindow: PreferencesWindowController?
-    private var preferencesMenuItem: NSMenuItem?
-    private var ipMenuItems: [NSMenuItem] = []
-    private var dnsMenuItem: NSMenuItem?
+    private var settingsWindow: SettingsWindowController?
+    private var settingsMenuItem: NSMenuItem?
     private var dnsRevertedForOutage = false
     private var customDNSBeforeCaptive: String?
-    private var graphMenuItem: NSMenuItem?
-    private var statsMenuItem: NSMenuItem?
     private var latestLatencyMs: Int?
     private var latestPingStatus: PingManager.PingStatus = .bad
+    private var hasPingResult = false
+    private let hoverLabel = HoverLabelController()
+    private let hoverTracker = HoverTracker()
+    private var isHovering = false
 
     nonisolated public override init() {
         super.init()
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        SettingsMigration.migrateFromOriginalIfNeeded()
         pingManager = PingManager()
         statusItem = NSStatusBar.system.statusItem(
             withLength: NSStatusItem.variableLength
@@ -34,37 +33,65 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         configurePingCallbacks()
         pingManager.start()
         registerSleepWakeObservers()
+        LaunchAgentManager.setLaunchAtLogin(
+            enabled: UserDefaults.standard.bool(forKey: UserDefaultsKey.launchAtLogin)
+        )
     }
 
     public func menuWillOpen(_ menu: NSMenu) {
-        ipMenuItems.forEach(menu.removeItem)
-        ipMenuItems.removeAll()
-        if let dnsMenu = dnsMenuItem { menu.removeItem(dnsMenu) }
-        guard let preferencesMenuItem,
-              let baseInsertIndex = menu.items.firstIndex(of: preferencesMenuItem)
-        else { return }
-        var insertIndex = baseInsertIndex
-        insertIndex = insertInterfaceItems(into: menu, at: insertIndex)
-        insertDNSSubmenu(into: menu, at: insertIndex)
+        hoverLabel.hide()
     }
 
-    @MainActor
-    @objc private func showPreferences(_ sender: Any?) {
-        if preferencesWindow == nil {
-            preferencesWindow = PreferencesWindowController { [weak self] in
-                self?.pingManager.reloadSettingsFromDefaults()
-                self?.refreshPacketLossMenuItem()
-                self?.renderIcon()
-                self?.preferencesWindow = nil
-                let launchAtLogin = UserDefaults.standard.bool(
-                    forKey: UserDefaultsKey.launchAtLogin
-                )
-                LaunchAgentManager.setLaunchAtLogin(enabled: launchAtLogin)
-            }
+    // MARK: - Settings window
+
+    @objc private func showSettings(_ sender: Any?) {
+        openSettings(tab: settingsWindow?.selectedTab ?? 0)
+    }
+
+    private func openSettings(tab: Int) {
+        if settingsWindow == nil {
+            let controller = SettingsWindowController(actions: settingsActions(), selectTab: tab)
+            controller.onClose = { [weak self] in self?.settingsWindow = nil }
+            settingsWindow = controller
         }
-        preferencesWindow?.showWindow(nil)
-        preferencesWindow?.window?.makeKeyAndOrderFront(nil)
+        settingsWindow?.showWindow(nil)
+        settingsWindow?.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func settingsActions() -> SettingsActions {
+        SettingsActions(
+            snapshot: { [unowned self] in self.statusSnapshot() },
+            appearanceChanged: { [unowned self] in self.renderIcon() },
+            languageChanged: { [unowned self] in self.languageDidChange() },
+            networkSaved: { [unowned self] in
+                self.pingManager.reloadSettingsFromDefaults()
+                self.renderIcon()
+                LaunchAgentManager.setLaunchAtLogin(
+                    enabled: UserDefaults.standard.bool(forKey: UserDefaultsKey.launchAtLogin)
+                )
+            },
+            dnsOptions: { [unowned self] in self.dnsOptions() },
+            currentDNS: { [unowned self] in
+                self.currentDNSSummary(from: NetworkUtilities.currentDNSResolvers())
+            },
+            applyDNS: { [unowned self] address in self.applyDNS(address) },
+            quit: { NSApplication.shared.terminate(nil) }
+        )
+    }
+
+    /// Rebuilds every localized piece of UI after the language setting changes.
+    private func languageDidChange() {
+        settingsMenuItem?.title = L10n.text(.menuSettings)
+        renderIcon()
+        guard let window = settingsWindow else { return }
+        let tab = window.selectedTab
+        let frame = window.window?.frame
+        window.onClose = nil
+        window.close()
+        settingsWindow = nil
+        openSettings(tab: tab)
+        if let frame { settingsWindow?.window?.setFrameTopLeftPoint(NSPoint(x: frame.minX, y: frame.maxY)) }
     }
 
     @objc private func systemWillSleep(_ notification: Notification) {
@@ -75,155 +102,191 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         pingManager.start()
     }
 
-    @MainActor
-    @objc private func quit() {
-        NSApplication.shared.terminate(self)
-    }
+    // MARK: - DNS
 
-    @MainActor
-    @objc private func setDNS(_ sender: NSMenuItem) {
-        guard let addr = sender.representedObject as? String? else { return }
+    private func applyDNS(_ address: String?) {
         guard let iface = NetworkUtilities.defaultInterface(),
               let service = NetworkUtilities.networkServiceName(for: iface)
         else { return }
-        let dnsArg = addr ?? "Empty"
+        let dnsArg = address ?? "Empty"
         if dnsArg != "Empty" {
-            UserDefaults.standard.set(
-                dnsArg,
-                forKey: UserDefaultsKey.lastCustomDNS
-            )
+            UserDefaults.standard.set(dnsArg, forKey: UserDefaultsKey.lastCustomDNS)
         } else {
-            UserDefaults.standard.removeObject(
-                forKey: UserDefaultsKey.lastCustomDNS
-            )
+            UserDefaults.standard.removeObject(forKey: UserDefaultsKey.lastCustomDNS)
         }
         let status = DNSManager.setDNS(service: service, dnsArg: dnsArg)
         if !status.success {
             let alert = NSAlert()
-            alert.messageText = "Failed to change DNS settings"
+            alert.messageText = L10n.text(.dnsFailed)
             alert.informativeText = status.message
             alert.runModal()
         }
     }
 
+    func dnsOptions() -> [(title: String, address: String?)] {
+        var options: [(title: String, address: String?)] = [
+            ("Cloudflare (1.1.1.1)", "1.1.1.1"),
+            ("Google (8.8.8.8)", "8.8.8.8"),
+            ("Quad9 (9.9.9.9)", "9.9.9.9"),
+            ("114DNS (114.114.114.114)", "114.114.114.114"),
+        ]
+        if let custom = DNSManager.getCustomDNSIP() {
+            options.append(("\(DNSManager.displayName(for: custom)) (\(custom))", custom))
+        }
+        options.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        options.insert(("dnscrypt-proxy (127.0.0.1)", "127.0.0.1"), at: 0)
+        options.insert((L10n.text(.dnsSystemDefault), nil), at: 0)
+        return options
+    }
+
+    // MARK: - Icon and hover label
+
     private func setupStatusButton() {
         guard let button = statusItem?.button else { return }
-        button.font = NSFont.systemFont(ofSize: 16, weight: .medium)
         button.imagePosition = .imageOnly
+        button.toolTip = nil
+        hoverTracker.onEnter = { [weak self] in
+            MainActor.assumeIsolated { self?.mouseEnteredIcon() }
+        }
+        hoverTracker.onExit = { [weak self] in
+            MainActor.assumeIsolated { self?.mouseExitedIcon() }
+        }
+        button.addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: hoverTracker,
+            userInfo: nil
+        ))
+    }
+
+    private func mouseEnteredIcon() {
+        guard let button = statusItem?.button else { return }
+        isHovering = true
+        hoverLabel.scheduleShow(hoverStatus(), under: button)
+    }
+
+    private func mouseExitedIcon() {
+        isHovering = false
+        hoverLabel.hide()
     }
 
     private func renderIcon() {
         guard let button = statusItem?.button else { return }
         button.attributedTitle = NSAttributedString(string: "")
-        button.image = StatusIconRenderer.render(
-            latencyMs: latestLatencyMs,
-            lossLevel: pingManager.lossTracker.level,
-            pingStatus: latestPingStatus,
-            hasEnoughLossSamples: pingManager.lossTracker.hasEnoughSamples
-        )
-        button.toolTip = tooltipText()
-    }
-
-    private func tooltipText() -> String {
-        let pingText: String
-        if let ms = latestLatencyMs {
-            pingText = "\(ms)ms"
-        } else if latestPingStatus == .captivePortal {
-            pingText = "Captive Portal"
-        } else {
-            pingText = "Unavailable"
-        }
-        let lossText: String
-        if pingManager.lossTracker.hasEnoughSamples {
-            lossText = String(
-                format: "%.1f%%",
-                pingManager.lossTracker.lossPercent
+        switch IconStyle.current {
+        case .classic:
+            button.image = StatusIconRenderer.render(
+                latencyMs: latestLatencyMs,
+                lossLevel: pingManager.lossTracker.level,
+                pingStatus: latestPingStatus,
+                hasEnoughLossSamples: pingManager.lossTracker.hasEnoughSamples
             )
-        } else {
-            lossText = "Collecting"
+        case .dial:
+            button.image = DialIconRenderer.render(
+                .init(
+                    latencyMs: latestLatencyMs,
+                    pingStatus: hasPingResult ? latestPingStatus : .good,
+                    lossLevel: pingManager.lossTracker.level,
+                    hasEnoughLossSamples: pingManager.lossTracker.hasEnoughSamples
+                ),
+                colors: DialColors.current
+            )
         }
-        return "Ping: \(pingText) | Loss: \(lossText)"
+        button.setAccessibilityLabel(hoverStatus().text)
+        if hoverLabel.isVisible { hoverLabel.update(hoverStatus()) }
     }
 
-    private func refreshPacketLossMenuItem() {
-        guard let item = packetLossMenuItem else { return }
-        item.title = packetLossTitle(
+    private func hoverStatus() -> HoverStatus {
+        let offlineSeconds = pingManager.offlineSince.map { Int(Date().timeIntervalSince($0)) } ?? 0
+        return HoverStatus.make(.init(
+            latencyMs: latestLatencyMs,
+            pingStatus: hasPingResult ? latestPingStatus : nil,
             lossPercent: pingManager.lossTracker.lossPercent,
-            mode: pingManager.packetLossMode.displayName,
-            sampleCount: pingManager.lossTracker.sampleCount,
-            windowSize: pingManager.packetLossWindowSize,
-            hasEnoughSamples: pingManager.lossTracker.hasEnoughSamples
+            hasEnoughLossSamples: pingManager.lossTracker.hasEnoughSamples,
+            offlineSeconds: offlineSeconds
+        ))
+    }
+
+    // MARK: - Status tab text
+
+    private func statusSnapshot() -> StatusSnapshot {
+        let pings = pingManager.recentPings
+        let tracker = pingManager.lossTracker
+        let interfaces: [String]? = shouldShowNetworkInterfaces()
+            ? NetworkUtilities.localInterfaceAddresses().map { "\($0.0): \($0.1)" }
+            : nil
+        return StatusSnapshot(
+            headline: hoverStatus(),
+            trend: graphTitle(for: pings),
+            stats: statsTitle(for: pings),
+            loss: packetLossTitle(
+                lossPercent: tracker.lossPercent,
+                active: pingManager.packetLossMode == .active,
+                sampleCount: tracker.sampleCount,
+                windowSize: pingManager.packetLossWindowSize,
+                hasEnoughSamples: tracker.hasEnoughSamples
+            ),
+            interfaces: interfaces.map { $0.isEmpty ? [L10n.text(.statusNoInterfaces)] : $0 },
+            dns: currentDNSSummary(from: NetworkUtilities.currentDNSResolvers())
         )
-        item.isHidden = item.title.isEmpty
-        styleLossMenuItem(item)
     }
 
     func shouldShowNetworkInterfaces() -> Bool {
         return UserDefaults.standard.showNetworkInterfaces
     }
 
-    func currentDNSSummary(from resolvers: [String]) -> String {
+    func currentDNSSummary(from resolvers: [String], language: AppLanguage = AppLanguage.resolved()) -> String {
         guard !resolvers.isEmpty else {
-            return "Current: Unavailable"
+            return L10n.text(.statusUnavailable, language: language)
         }
-
         let names = resolvers.map(DNSManager.displayName(for:))
         let maxShown = 2
         if names.count > maxShown {
             let shown = names.prefix(maxShown).joined(separator: ", ")
-            return "Current: \(shown) +\(names.count - maxShown) more"
+            return "\(shown) " + L10n.format(.statusMore, names.count - maxShown, language: language)
         }
-        return "Current: \(names.joined(separator: ", "))"
+        return names.joined(separator: ", ")
     }
 
-    func graphTitle(for pings: [Int]) -> String {
-        guard !pings.isEmpty else {
-            return ""
-        }
-
+    func graphTitle(for pings: [Int], language: AppLanguage = AppLanguage.resolved()) -> String {
+        guard !pings.isEmpty else { return "" }
         let spark = SparklineRenderer.renderSparkline(pings: pings)
-        return "Trend  \(spark)"
+        return "\(L10n.text(.statusTrend, language: language))  \(spark)"
     }
 
-    func statsTitle(for pings: [Int]) -> String {
-        guard !pings.isEmpty else {
-            return ""
-        }
-
+    func statsTitle(for pings: [Int], language: AppLanguage = AppLanguage.resolved()) -> String {
+        guard !pings.isEmpty else { return "" }
         let avg = pings.reduce(0, +) / pings.count
         let sorted = pings.sorted()
         let minPing = sorted.first ?? 0
         let maxPing = sorted.last ?? 0
         let median: Int
-
         if sorted.count.isMultiple(of: 2) {
             let upperMiddle = sorted.count / 2
-            let lowerMiddle = upperMiddle - 1
-            median = (sorted[lowerMiddle] + sorted[upperMiddle]) / 2
+            median = (sorted[upperMiddle - 1] + sorted[upperMiddle]) / 2
         } else {
             median = sorted[sorted.count / 2]
         }
-
-        return "avg \(avg)ms | med \(median)ms | min \(minPing)ms | max \(maxPing)ms"
+        return L10n.format(.statusStats, avg, median, minPing, maxPing, language: language)
     }
 
     func packetLossTitle(
         lossPercent: Double,
-        mode: String,
+        active: Bool,
         sampleCount: Int,
         windowSize: Int,
-        hasEnoughSamples: Bool
+        hasEnoughSamples: Bool,
+        language: AppLanguage = AppLanguage.resolved()
     ) -> String {
-        guard hasEnoughSamples || sampleCount > 0 else {
-            return ""
-        }
-
-        let modeLabel = mode.lowercased()
+        guard hasEnoughSamples || sampleCount > 0 else { return "" }
+        let mode = L10n.text(active ? .statusModeActive : .statusModePassive, language: language)
         if hasEnoughSamples {
-            return String(format: "Loss  %.1f%% | %@ | %d/%d", lossPercent, modeLabel, sampleCount, windowSize)
+            return L10n.format(
+                .statusLoss, L10n.percent(lossPercent, language: language), mode, sampleCount, windowSize,
+                language: language
+            )
         }
-
-        return "Loss  collecting | \(modeLabel) | \(sampleCount)/\(windowSize)"
+        return L10n.format(.statusLossCollecting, mode, sampleCount, windowSize, language: language)
     }
 }
 
@@ -233,100 +296,34 @@ extension AppDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
 
-        let pingItem = NSMenuItem(
-            title: "Checking...", action: nil, keyEquivalent: ""
-        )
-        self.stylePingMenuItem(pingItem)
-        menu.addItem(pingItem)
-
-        let graphItem = NSMenuItem(
-            title: "", action: nil, keyEquivalent: ""
-        )
-        self.styleGraphMenuItem(graphItem)
-        menu.addItem(graphItem)
-
-        let statsItem = NSMenuItem(
-            title: "", action: nil, keyEquivalent: ""
-        )
-        self.styleStatsMenuItem(statsItem)
-        menu.addItem(statsItem)
-
-        let lossItem = NSMenuItem(
-            title: "", action: nil, keyEquivalent: ""
-        )
-        self.styleLossMenuItem(lossItem)
-        menu.addItem(lossItem)
-
-        menu.addItem(.separator())
-
-        let prefsItem = NSMenuItem(
-            title: "Preferences…",
-            action: #selector(showPreferences),
+        let settingsItem = NSMenuItem(
+            title: L10n.text(.menuSettings),
+            action: #selector(showSettings),
             keyEquivalent: ","
         )
-        self.styleSystemMenuItem(prefsItem)
-        menu.addItem(prefsItem)
-
-        let quitItem = NSMenuItem(
-            title: "Quit PingBar",
-            action: #selector(quit),
-            keyEquivalent: "q"
-        )
-        self.styleQuitMenuItem(quitItem)
-        menu.addItem(quitItem)
+        settingsItem.target = self
+        settingsItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        menu.addItem(settingsItem)
 
         statusItem?.menu = menu
-        self.pingMenuItem = pingItem
-        self.graphMenuItem = graphItem
-        self.statsMenuItem = statsItem
-        self.packetLossMenuItem = lossItem
-        self.preferencesMenuItem = prefsItem
-        self.graphMenuItem?.isHidden = true
-        self.statsMenuItem?.isHidden = true
-        self.packetLossMenuItem?.isHidden = true
+        settingsMenuItem = settingsItem
     }
 
     private func configurePingCallbacks() {
         pingManager.onPingResult = { [weak self] result in
             guard let self else { return }
+            self.hasPingResult = true
             self.latestPingStatus = result.status
             self.latestLatencyMs = result.latencyMs
-            self.updateGraphAndStats()
             self.handleDNSRevert(for: result.status)
-            self.pingMenuItem?.title = result.message
-            if let pingItem = self.pingMenuItem {
-                self.stylePingMenuItem(pingItem)
-            }
-            self.refreshPacketLossMenuItem()
             self.renderIcon()
+            self.settingsWindow?.refreshStatus()
         }
         pingManager.onPacketLossUpdated = { [weak self] in
             guard let self else { return }
-            self.refreshPacketLossMenuItem()
             self.renderIcon()
+            self.settingsWindow?.refreshStatus()
         }
-    }
-
-    private func updateGraphAndStats() {
-        let pings = pingManager.recentPings
-        guard !pings.isEmpty else {
-            graphMenuItem?.title = ""
-            graphMenuItem?.isHidden = true
-            statsMenuItem?.title = ""
-            statsMenuItem?.isHidden = true
-            return
-        }
-        graphMenuItem?.title = graphTitle(for: pings)
-        if let graphItem = graphMenuItem {
-            styleGraphMenuItem(graphItem)
-        }
-        graphMenuItem?.isHidden = false
-
-        statsMenuItem?.title = statsTitle(for: pings)
-        if let statsItem = statsMenuItem {
-            styleStatsMenuItem(statsItem)
-        }
-        statsMenuItem?.isHidden = false
     }
 
     private func handleDNSRevert(for status: PingManager.PingStatus) {
@@ -387,266 +384,5 @@ extension AppDelegate {
             name: NSWorkspace.didWakeNotification,
             object: nil
         )
-    }
-
-    private func insertInterfaceItems(
-        into menu: NSMenu,
-        at startIndex: Int
-    ) -> Int {
-        guard shouldShowNetworkInterfaces() else { return startIndex }
-        let ifaces = NetworkUtilities.localInterfaceAddresses()
-        guard !ifaces.isEmpty else { return startIndex }
-        for (idx, (iface, addr)) in ifaces.enumerated() {
-            let ipItem = NSMenuItem(
-                title: "🌐 \(iface): \(addr)",
-                action: nil,
-                keyEquivalent: ""
-            )
-            self.styleNetworkInterfaceMenuItem(ipItem)
-            menu.insertItem(ipItem, at: startIndex + idx)
-            ipMenuItems.append(ipItem)
-        }
-        let sep = NSMenuItem.separator()
-        menu.insertItem(sep, at: startIndex + ifaces.count)
-        ipMenuItems.append(sep)
-        return startIndex + ifaces.count + 1
-    }
-
-    private func insertDNSSubmenu(into menu: NSMenu, at insertIndex: Int) {
-        let dnsResolvers = NetworkUtilities.currentDNSResolvers()
-        let dnsMenu = NSMenu(title: "DNS")
-        let currentDNSItem = NSMenuItem(
-            title: currentDNSSummary(from: dnsResolvers),
-            action: nil,
-            keyEquivalent: ""
-        )
-        self.styleInfoMenuItem(currentDNSItem)
-        dnsMenu.addItem(currentDNSItem)
-        dnsMenu.addItem(.separator())
-
-        var dnsOptions: [(String, String?)] = [
-            ("🏠 System Default", nil),
-            ("🔒 dnscrypt-proxy (127.0.0.1)", "127.0.0.1"),
-            ("☁️ Cloudflare (1.1.1.1)", "1.1.1.1"),
-            ("🔍 Google (8.8.8.8)", "8.8.8.8"),
-            ("🛡 Quad9 (9.9.9.9)", "9.9.9.9"),
-            ("🌏 114DNS (114.114.114.114)", "114.114.114.114")
-        ]
-        if let customDNSIP = DNSManager.getCustomDNSIP() {
-            let displayName = DNSManager.displayName(for: customDNSIP)
-            let menuTitle = "⚙️ \(displayName) (\(customDNSIP))"
-            dnsOptions.append((menuTitle, customDNSIP))
-        }
-        let systemDefault = dnsOptions.removeFirst()
-        let dnscryptProxy = dnsOptions.removeFirst()
-        dnsOptions.sort {
-            $0.0.localizedCaseInsensitiveCompare($1.0) == .orderedAscending
-        }
-        dnsOptions.insert(dnscryptProxy, at: 0)
-        dnsOptions.insert(systemDefault, at: 0)
-        for (label, addr) in dnsOptions {
-            let item = NSMenuItem(
-                title: label,
-                action: #selector(setDNS(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = addr as AnyObject?
-            self.styleDNSMenuItem(item)
-            dnsMenu.addItem(item)
-        }
-        let dnsMenuItem = NSMenuItem(
-            title: "DNS",
-            action: nil,
-            keyEquivalent: ""
-        )
-        dnsMenuItem.submenu = dnsMenu
-        self.styleDNSRootMenuItem(dnsMenuItem)
-        menu.insertItem(dnsMenuItem, at: insertIndex)
-        self.dnsMenuItem = dnsMenuItem
-    }
-}
-
-extension AppDelegate {
-    private func stylePingMenuItem(_ item: NSMenuItem) {
-        let font = NSFont.monospacedSystemFont(ofSize: 17, weight: .semibold)
-        styleStaticMenuItem(
-            item,
-            font: font,
-            color: pingHeadlineColor(for: item.title),
-            minimumWidth: 350,
-            verticalPadding: 5
-        )
-    }
-
-    private func styleGraphMenuItem(_ item: NSMenuItem) {
-        let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        styleStaticMenuItem(item, font: font, color: .labelColor, minimumWidth: 350, verticalPadding: 3)
-    }
-
-    private func styleStatsMenuItem(_ item: NSMenuItem) {
-        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        styleStaticMenuItem(item, font: font, color: .secondaryLabelColor, minimumWidth: 350, verticalPadding: 2)
-    }
-
-    private func styleLossMenuItem(_ item: NSMenuItem) {
-        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        styleStaticMenuItem(
-            item,
-            font: font,
-            color: packetLossRowColor(),
-            minimumWidth: 350,
-            verticalPadding: 3
-        )
-    }
-
-    private func styleInfoMenuItem(_ item: NSMenuItem) {
-        let font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        styleStaticMenuItem(item, font: font, color: .labelColor)
-    }
-
-    private func styleNetworkInterfaceMenuItem(_ item: NSMenuItem) {
-        let font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        styleStaticMenuItem(
-            item,
-            font: font,
-            color: .secondaryLabelColor,
-            verticalPadding: 5
-        )
-    }
-
-    private func styleSystemMenuItem(_ item: NSMenuItem) {
-        item.isEnabled = true
-        item.view = nil
-        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        item.attributedTitle = NSAttributedString(
-            string: item.title,
-            attributes: [
-                .font: font,
-                .foregroundColor: NSColor.labelColor
-            ]
-        )
-    }
-
-    private func styleDNSMenuItem(_ item: NSMenuItem) {
-        item.isEnabled = true
-        item.view = nil
-        let font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        item.attributedTitle = NSAttributedString(
-            string: item.title,
-            attributes: [
-                .font: font,
-                .foregroundColor: NSColor.labelColor
-            ]
-        )
-    }
-
-    private func styleDNSRootMenuItem(_ item: NSMenuItem) {
-        styleSystemMenuItem(item)
-        if let image = NSImage(systemSymbolName: "globe", accessibilityDescription: "DNS") {
-            image.isTemplate = true
-            item.image = image
-        }
-    }
-
-    private func styleQuitMenuItem(_ item: NSMenuItem) {
-        styleSystemMenuItem(item)
-        if let image = NSImage(systemSymbolName: "power", accessibilityDescription: "Quit PingBar") {
-            image.isTemplate = true
-            item.image = image
-        }
-    }
-
-    private func pingHeadlineColor(for title: String) -> NSColor {
-        if title == "Checking..." {
-            return .labelColor
-        }
-
-        switch latestPingStatus {
-        case .good:
-            return .labelColor
-        case .warning:
-            return .systemOrange
-        case .bad:
-            return .systemRed
-        case .captivePortal:
-            return .systemYellow
-        }
-    }
-
-    private func packetLossRowColor() -> NSColor {
-        if !pingManager.lossTracker.hasEnoughSamples {
-            return .secondaryLabelColor
-        }
-
-        switch pingManager.lossTracker.level {
-        case .good:
-            return .labelColor
-        case .warning:
-            return .systemOrange
-        case .bad:
-            return .systemRed
-        }
-    }
-
-    private func styleStaticMenuItem(
-        _ item: NSMenuItem,
-        font: NSFont,
-        color: NSColor,
-        minimumWidth: CGFloat = 220,
-        verticalPadding: CGFloat = 2
-    ) {
-        item.isEnabled = false
-        item.attributedTitle = nil
-        if let existing = item.view as? MenuLabelView {
-            existing.update(text: item.title, font: font, color: color, minimumWidth: minimumWidth)
-        } else {
-            item.view = MenuLabelView(
-                text: item.title,
-                font: font,
-                color: color,
-                minimumWidth: minimumWidth,
-                verticalPadding: verticalPadding
-            )
-        }
-    }
-}
-
-final class MenuLabelView: NSView {
-    private let label = NSTextField(labelWithString: "")
-    private var widthConstraint: NSLayoutConstraint!
-
-    init(text: String, font: NSFont, color: NSColor, minimumWidth: CGFloat, verticalPadding: CGFloat) {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        label.lineBreakMode = .byTruncatingTail
-        label.maximumNumberOfLines = 1
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
-        setAccessibilityRole(.staticText)
-
-        widthConstraint = widthAnchor.constraint(equalToConstant: minimumWidth)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: verticalPadding),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -verticalPadding),
-            widthConstraint
-        ])
-
-        update(text: text, font: font, color: color, minimumWidth: minimumWidth)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    func update(text: String, font: NSFont, color: NSColor, minimumWidth: CGFloat) {
-        label.stringValue = text
-        label.font = font
-        label.textColor = color
-        setAccessibilityLabel(text)
-        widthConstraint.constant = max(label.intrinsicContentSize.width + 24, minimumWidth)
     }
 }

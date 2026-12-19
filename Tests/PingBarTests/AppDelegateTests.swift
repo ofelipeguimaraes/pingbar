@@ -32,23 +32,24 @@ final class AppDelegateTests: XCTestCase {
         let appDelegate = AppDelegate()
 
         XCTAssertEqual(
-            appDelegate.currentDNSSummary(from: ["1.1.1.1", "8.8.8.8"]),
-            "Current: Cloudflare, Google"
+            appDelegate.currentDNSSummary(from: ["1.1.1.1", "8.8.8.8"], language: .english),
+            "Cloudflare, Google"
         )
     }
 
     func testCurrentDNSSummaryHandlesMissingResolvers() {
         let appDelegate = AppDelegate()
 
-        XCTAssertEqual(appDelegate.currentDNSSummary(from: []), "Current: Unavailable")
+        XCTAssertEqual(appDelegate.currentDNSSummary(from: [], language: .english), "Unavailable")
+        XCTAssertEqual(appDelegate.currentDNSSummary(from: [], language: .portuguese), "Indisponível")
     }
 
     func testCurrentDNSSummaryCapsLongResolverLists() {
         let appDelegate = AppDelegate()
 
         XCTAssertEqual(
-            appDelegate.currentDNSSummary(from: ["1.1.1.1", "8.8.8.8", "9.9.9.9", "192.168.1.1"]),
-            "Current: Cloudflare, Google +2 more"
+            appDelegate.currentDNSSummary(from: ["1.1.1.1", "8.8.8.8", "9.9.9.9", "192.168.1.1"], language: .english),
+            "Cloudflare, Google +2 more"
         )
     }
 
@@ -57,7 +58,7 @@ final class AppDelegateTests: XCTestCase {
         let pings = [10, 50, 100, 75]
 
         XCTAssertEqual(
-            appDelegate.graphTitle(for: pings),
+            appDelegate.graphTitle(for: pings, language: .english),
             "Trend  \(SparklineRenderer.renderSparkline(pings: pings))"
         )
     }
@@ -66,8 +67,8 @@ final class AppDelegateTests: XCTestCase {
         let appDelegate = AppDelegate()
 
         XCTAssertEqual(
-            appDelegate.statsTitle(for: [10, 50, 100, 75, 20]),
-            "avg 51ms | med 50ms | min 10ms | max 100ms"
+            appDelegate.statsTitle(for: [10, 50, 100, 75, 20], language: .english),
+            "avg 51 ms · median 50 ms · min 10 ms · max 100 ms"
         )
     }
 
@@ -75,8 +76,8 @@ final class AppDelegateTests: XCTestCase {
         let appDelegate = AppDelegate()
 
         XCTAssertEqual(
-            appDelegate.statsTitle(for: [10, 20, 40, 100]),
-            "avg 42ms | med 30ms | min 10ms | max 100ms"
+            appDelegate.statsTitle(for: [10, 20, 40, 100], language: .portuguese),
+            "média 42 ms · mediana 30 ms · mín 10 ms · máx 100 ms"
         )
     }
 
@@ -86,12 +87,13 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertEqual(
             appDelegate.packetLossTitle(
                 lossPercent: 31.6,
-                mode: "Passive",
+                active: false,
                 sampleCount: 19,
                 windowSize: 50,
-                hasEnoughSamples: true
+                hasEnoughSamples: true,
+                language: .english
             ),
-            "Loss  31.6% | passive | 19/50"
+            "Packet loss 31.6% · passive · 19/50 samples"
         )
     }
 
@@ -101,12 +103,13 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertEqual(
             appDelegate.packetLossTitle(
                 lossPercent: 0,
-                mode: "Passive",
+                active: true,
                 sampleCount: 1,
                 windowSize: 50,
-                hasEnoughSamples: false
+                hasEnoughSamples: false,
+                language: .portuguese
             ),
-            "Loss  collecting | passive | 1/50"
+            "Perda de pacotes: medindo · ativo · 1/50 amostras"
         )
     }
 }

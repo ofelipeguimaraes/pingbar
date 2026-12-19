@@ -12,30 +12,26 @@ class PreferencesViewController: NSViewController {
     let packetLossWarningThresholdField = NSTextField()
     let packetLossBadThresholdField = NSTextField()
     let revertDNSCheckbox = NSButton(
-        checkboxWithTitle: "Revert DNS to System Default when network is unreachable",
+        checkboxWithTitle: L10n.text(.netRevertDNS),
         target: nil, action: nil)
     let restoreDNSCheckbox = NSButton(
-        checkboxWithTitle: "Restore my custom DNS after passing captive portal",
+        checkboxWithTitle: L10n.text(.netRestoreDNS),
         target: nil, action: nil)
     let showNetworkInterfacesCheckbox = NSButton(
-        checkboxWithTitle: "Show network interfaces section in the menu",
+        checkboxWithTitle: L10n.text(.netShowInterfaces),
         target: nil, action: nil)
     let launchAtLoginCheckbox = NSButton(
-        checkboxWithTitle: "Launch PingBar at login",
+        checkboxWithTitle: L10n.text(.netLaunchAtLogin),
         target: nil, action: nil)
     var onSave: (() -> Void)?
+    private let savedLabel = NSTextField(labelWithString: "")
 
     override func loadView() {
         let view = NSView()
         self.view = view
         view.translatesAutoresizingMaskIntoConstraints = false
-        view.setFrameSize(NSSize(width: 520, height: 520))
         view.wantsLayer = true
-
-        let headerLabel = NSTextField(labelWithString: "PingBar Preferences")
-        headerLabel.font = NSFont.systemFont(ofSize: 18, weight: .semibold)
-        headerLabel.alignment = .center
-        headerLabel.textColor = NSColor.labelColor
+        title = L10n.text(.tabNetwork)
 
         configureFieldValues()
 
@@ -51,11 +47,11 @@ class PreferencesViewController: NSViewController {
         formStack.addArrangedSubview(buildSystemStack())
 
         let mainStack = NSStackView(
-            views: [headerLabel, formStack, buildButtonStack()])
+            views: [formStack, buildButtonStack()])
         mainStack.orientation = .vertical
         mainStack.spacing = 24
         mainStack.edgeInsets = NSEdgeInsets(
-            top: 30, left: 30, bottom: 30, right: 30)
+            top: 24, left: 30, bottom: 24, right: 30)
         mainStack.translatesAutoresizingMaskIntoConstraints = false
 
         view.addSubview(mainStack)
@@ -71,7 +67,7 @@ class PreferencesViewController: NSViewController {
         let highPing = max(1, Int(highPingField.stringValue) ?? 200)
         let customDNS = customDNSField.stringValue.trimmingCharacters(
             in: .whitespacesAndNewlines)
-        let isActive = packetLossModePopup.titleOfSelectedItem == "Active"
+        let isActive = packetLossModePopup.indexOfSelectedItem == 1
         let mode: PingManager.PacketLossMode = isActive ? .active : .passive
         let probeInterval = max(
             1.0, Double(packetLossProbeIntervalField.stringValue) ?? 30.0)
@@ -86,8 +82,8 @@ class PreferencesViewController: NSViewController {
 
         guard !host.isEmpty, URL(string: host) != nil else {
             showAlert(
-                title: "Invalid Target Host",
-                message: "Please enter a valid URL such as https://www.google.com")
+                title: L10n.text(.netInvalidHostTitle),
+                message: L10n.text(.netInvalidHostMessage))
             return
         }
 
@@ -96,18 +92,16 @@ class PreferencesViewController: NSViewController {
             let ipAddress = components[0]
             if !isValidIPAddress(ipAddress) {
                 showAlert(
-                    title: "Invalid DNS Server",
-                    message: "Please enter a valid IP address for the custom DNS server."
-                        + " Examples:\n\u{2022} 1.1.1.1\n\u{2022} 8.8.8.8 Google"
-                        + "\n\u{2022} 192.168.1.1 Home Router")
+                    title: L10n.text(.netInvalidDNSTitle),
+                    message: L10n.text(.netInvalidDNSMessage))
                 return
             }
         }
 
         guard badThreshold > warnThreshold else {
             showAlert(
-                title: "Invalid Packet Loss Thresholds",
-                message: "The bad packet loss threshold must be higher than the warning threshold.")
+                title: L10n.text(.netInvalidThresholdTitle),
+                message: L10n.text(.netInvalidThresholdMessage))
             return
         }
 
@@ -133,11 +127,10 @@ class PreferencesViewController: NSViewController {
         defaults.set(launchAtLogin, forKey: UserDefaultsKey.launchAtLogin)
 
         onSave?()
-        view.window?.close()
-    }
-
-    @objc func cancelClicked() {
-        view.window?.close()
+        savedLabel.stringValue = L10n.text(.netSaved)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.savedLabel.stringValue = ""
+        }
     }
 
     @objc private func packetLossModeChanged() {
@@ -183,11 +176,11 @@ private extension PreferencesViewController {
 
     func configurePacketLossModePopup() {
         stylePopup(packetLossModePopup)
-        packetLossModePopup.addItems(withTitles: ["Passive", "Active"])
+        packetLossModePopup.addItems(withTitles: [L10n.text(.netModePassive), L10n.text(.netModeActive)])
         let modeKey = UserDefaultsKey.packetLossMode
         let raw = UserDefaults.standard.string(forKey: modeKey) ?? ""
         let savedMode = PingManager.PacketLossMode(rawValue: raw) ?? .passive
-        packetLossModePopup.selectItem(withTitle: savedMode.displayName)
+        packetLossModePopup.selectItem(at: savedMode == .active ? 1 : 0)
         packetLossModePopup.target = self
         packetLossModePopup.action = #selector(packetLossModeChanged)
     }
@@ -226,56 +219,56 @@ private extension PreferencesViewController {
 
     func buildNetworkStack() -> NSStackView {
         let stack = verticalStack(spacing: 12)
-        stack.addArrangedSubview(sectionLabel("Ping Settings"))
+        stack.addArrangedSubview(sectionLabel(L10n.text(.netPingSection)))
         stack.addArrangedSubview(makeRow(
-            label: fieldLabel("Ping interval (seconds):"),
+            label: fieldLabel(L10n.text(.netInterval)),
             control: intervalField))
         stack.addArrangedSubview(makeRow(
-            label: fieldLabel("Target host (URL):"),
+            label: fieldLabel(L10n.text(.netHost)),
             control: hostField))
         stack.addArrangedSubview(makeRow(
-            label: fieldLabel("High ping threshold (ms):"),
+            label: fieldLabel(L10n.text(.netHighPing)),
             control: highPingField))
         stack.addArrangedSubview(makeRow(
-            label: fieldLabel("Custom DNS (optional):"),
+            label: fieldLabel(L10n.text(.netCustomDNS)),
             control: customDNSField))
         return stack
     }
 
     func buildPacketLossStack() -> NSStackView {
         let stack = verticalStack(spacing: 12)
-        stack.addArrangedSubview(sectionLabel("Packet Loss"))
+        stack.addArrangedSubview(sectionLabel(L10n.text(.netLossSection)))
         stack.addArrangedSubview(makeRow(
-            label: fieldLabel("Loss measurement mode:"),
+            label: fieldLabel(L10n.text(.netLossMode)),
             control: packetLossModePopup))
         stack.addArrangedSubview(makeRow(
-            label: fieldLabel("Active probe interval (s):"),
+            label: fieldLabel(L10n.text(.netProbeInterval)),
             control: packetLossProbeIntervalField))
         stack.addArrangedSubview(makeRow(
-            label: fieldLabel("Active burst size:"),
+            label: fieldLabel(L10n.text(.netBurstSize)),
             control: packetLossBurstSizeField))
         stack.addArrangedSubview(makeRow(
-            label: fieldLabel("Loss window size:"),
+            label: fieldLabel(L10n.text(.netWindowSize)),
             control: packetLossWindowSizeField))
         stack.addArrangedSubview(makeRow(
-            label: fieldLabel("Warning threshold (%):"),
+            label: fieldLabel(L10n.text(.netWarnThreshold)),
             control: packetLossWarningThresholdField))
         stack.addArrangedSubview(makeRow(
-            label: fieldLabel("Bad threshold (%):"),
+            label: fieldLabel(L10n.text(.netBadThreshold)),
             control: packetLossBadThresholdField))
         return stack
     }
 
     func buildInterfacesStack() -> NSStackView {
         let stack = verticalStack(spacing: 8)
-        stack.addArrangedSubview(sectionLabel("Network Interfaces"))
+        stack.addArrangedSubview(sectionLabel(L10n.text(.netInterfacesSection)))
         stack.addArrangedSubview(showNetworkInterfacesCheckbox)
         return stack
     }
 
     func buildDNSStack() -> NSStackView {
         let stack = verticalStack(spacing: 8)
-        stack.addArrangedSubview(sectionLabel("DNS Management"))
+        stack.addArrangedSubview(sectionLabel(L10n.text(.netDNSSection)))
         stack.addArrangedSubview(revertDNSCheckbox)
         stack.addArrangedSubview(restoreDNSCheckbox)
         return stack
@@ -283,26 +276,22 @@ private extension PreferencesViewController {
 
     func buildSystemStack() -> NSStackView {
         let stack = verticalStack(spacing: 8)
-        stack.addArrangedSubview(sectionLabel("System Integration"))
+        stack.addArrangedSubview(sectionLabel(L10n.text(.netSystemSection)))
         stack.addArrangedSubview(launchAtLoginCheckbox)
         return stack
     }
 
     func buildButtonStack() -> NSStackView {
         let saveButton = NSButton(
-            title: "Save Settings", target: self,
+            title: L10n.text(.netApply), target: self,
             action: #selector(saveClicked))
-        let cancelButton = NSButton(
-            title: "Cancel", target: self,
-            action: #selector(cancelClicked))
         styleButton(saveButton, isPrimary: true)
-        styleButton(cancelButton, isPrimary: false)
         saveButton.setContentHuggingPriority(.required, for: .horizontal)
-        cancelButton.setContentHuggingPriority(.required, for: .horizontal)
         saveButton.translatesAutoresizingMaskIntoConstraints = false
-        cancelButton.translatesAutoresizingMaskIntoConstraints = false
+        savedLabel.font = NSFont.systemFont(ofSize: 12)
+        savedLabel.textColor = .secondaryLabelColor
 
-        let stack = NSStackView(views: [saveButton, cancelButton])
+        let stack = NSStackView(views: [savedLabel, saveButton])
         stack.orientation = .horizontal
         stack.spacing = 12
         stack.alignment = .centerY
@@ -348,7 +337,7 @@ private extension PreferencesViewController {
     }
 
     func refreshPacketLossFieldState() {
-        let isActive = packetLossModePopup.titleOfSelectedItem == "Active"
+        let isActive = packetLossModePopup.indexOfSelectedItem == 1
         packetLossProbeIntervalField.isEnabled = isActive
         packetLossBurstSizeField.isEnabled = isActive
         packetLossProbeIntervalField.alphaValue = isActive ? 1.0 : 0.55
@@ -397,7 +386,7 @@ private extension PreferencesViewController {
         label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         label.textColor = NSColor.labelColor
         label.setContentHuggingPriority(.required, for: .horizontal)
-        label.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        label.widthAnchor.constraint(equalToConstant: 210).isActive = true
         return label
     }
 
@@ -455,18 +444,5 @@ private extension PreferencesViewController {
         separator.boxType = .separator
         separator.translatesAutoresizingMaskIntoConstraints = false
         return separator
-    }
-}
-
-class PreferencesWindowController: NSWindowController {
-    convenience init(onSave: @escaping () -> Void) {
-        let controller = PreferencesViewController()
-        controller.onSave = onSave
-        let window = NSWindow(contentViewController: controller)
-        window.title = "Preferences"
-        window.styleMask = [.titled, .closable]
-        window.setContentSize(NSSize(width: 520, height: 520))
-        window.center()
-        self.init(window: window)
     }
 }
