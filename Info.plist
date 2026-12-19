@@ -12,6 +12,8 @@
     <string>1.2.1</string>
     <key>CFBundleExecutable</key>
     <string>PingBar</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSPrincipalClass</key>
