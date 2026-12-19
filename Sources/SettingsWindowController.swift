@@ -33,8 +33,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     init(actions: SettingsActions, selectTab index: Int = 0) {
         statusTab = StatusViewController(actions: actions)
         let appearance = AppearanceViewController(actions: actions)
-        let network = PreferencesViewController()
-        network.onSave = actions.networkSaved
+        let form = PreferencesViewController()
+        form.onSave = actions.networkSaved
+        form.title = L10n.text(.tabNetwork)
+        let network = ScrollingViewController(content: form, maxHeight: 520)
         let dns = DNSViewController(actions: actions)
         let about = AboutViewController()
 
@@ -48,6 +50,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             (about, .tabAbout, "info.circle"),
         ]
         for (controller, key, symbol) in items {
+            Self.fitPreferredSize(controller)
             let item = NSTabViewItem(viewController: controller)
             item.label = L10n.text(key)
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: item.label)
@@ -58,7 +61,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let window = NSWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
         window.toolbarStyle = .preference
-        window.title = L10n.text(.settingsTitle)
+        window.title = tabs.tabViewItems[tabs.selectedTabViewItemIndex].label
         super.init(window: window)
         window.delegate = self
         window.center()
@@ -68,6 +71,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     var selectedTab: Int { tabs.selectedTabViewItemIndex }
+
+    /// Lets the window take each tab's own height when switching tabs.
+    private static func fitPreferredSize(_ controller: NSViewController) {
+        guard !(controller is ScrollingViewController) else { return }
+        let view = controller.view
+        view.layoutSubtreeIfNeeded()
+        controller.preferredContentSize = view.fittingSize
+    }
 
     func refreshStatus() { statusTab.refresh() }
 
@@ -349,4 +360,51 @@ final class AboutViewController: NSViewController {
         let text = Layout.label(L10n.text(.aboutText), size: 12, color: .secondaryLabelColor)
         view = Layout.host(Layout.stack([name, text], spacing: 8))
     }
+}
+
+// MARK: - Scrolling container
+
+/// Hosts a tall form in a scroll view so the window never grows past the screen.
+@MainActor
+final class ScrollingViewController: NSViewController {
+    private let content: NSViewController
+    private let maxHeight: CGFloat
+
+    init(content: NSViewController, maxHeight: CGFloat) {
+        self.content = content
+        self.maxHeight = maxHeight
+        super.init(nibName: nil, bundle: nil)
+        title = content.title
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func loadView() {
+        addChild(content)
+        let inner = content.view
+        inner.layoutSubtreeIfNeeded()
+        let size = inner.fittingSize
+        let width = max(Layout.width, size.width)
+
+        let document = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: size.height))
+        inner.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(inner)
+        NSLayoutConstraint.activate([
+            inner.topAnchor.constraint(equalTo: document.topAnchor),
+            inner.centerXAnchor.constraint(equalTo: document.centerXAnchor),
+        ])
+
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.documentView = document
+        view = scroll
+        preferredContentSize = NSSize(width: width, height: min(size.height, maxHeight))
+    }
+}
+
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }
