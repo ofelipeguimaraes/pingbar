@@ -1,8 +1,8 @@
 # Felipe Guimarães's fork of PingBar
 
 This repository is Felipe Guimarães's fork of [PingBar](https://github.com/jedisct1/pingbar) by
-Frank Denis (MIT). The original measures latency, packet loss and DNS very well; this fork keeps all
-of that and changes only how it looks and feels on the Mac.
+Frank Denis (MIT). The fork keeps the original menu bar and DNS tools, with a native settings window and
+separate network latency and web response measurements.
 
 ## Why this fork exists
 
@@ -37,6 +37,7 @@ of that and changes only how it looks and feels on the Mac.
 | Own bundle identifier (`net.felipeguimaraes.pingbar`); settings copied from the original on first launch | Done | `Info.plist`, `Sources/SettingsMigration.swift` |
 | Launch agent named after the bundle, restarted after a crash but not after Quit | Done | `Sources/LaunchAgentManager.swift` |
 | Ad-hoc signed bundle; `make install` replaces the installed app | Done | `bundle_pingbar_app.sh`, `Makefile` |
+| ICMP packet counts and a Web response reference shared with NL Speed Test | Done | `Sources/NetworkProbes.swift` |
 
 ## Build and install
 

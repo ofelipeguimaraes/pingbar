@@ -26,6 +26,7 @@ let package = Package(
                 "PingManager.swift",
                 "DNSManager.swift",
                 "NetworkUtilities.swift",
+                "NetworkProbes.swift",
                 "PreferencesWindowController.swift",
                 "LaunchAgentManager.swift",
                 "SparklineRenderer.swift",
