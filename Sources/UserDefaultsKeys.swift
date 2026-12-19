@@ -3,6 +3,7 @@ import Foundation
 enum UserDefaultsKey {
     // Existing keys
     static let pingHost = "PingHost"
+    static let pingTargets = "PingTargets"
     static let pingInterval = "PingInterval"
     static let highPingThreshold = "HighPingThreshold"
     static let customDNSServer = "CustomDNSServer"

@@ -38,6 +38,7 @@ separate network latency and web response measurements.
 | Launch agent named after the bundle, restarted after a crash but not after Quit | Done | `Sources/LaunchAgentManager.swift` |
 | Ad-hoc signed bundle; `make install` replaces the installed app | Done | `bundle_pingbar_app.sh`, `Makefile` |
 | ICMP packet counts and a Web response reference shared with NL Speed Test | Done | `Sources/NetworkProbes.swift` |
+| Multi-destination connection grade, lightweight Web checks, and per-destination history | Done | `Sources/PingManager.swift`, `Sources/HoverStatus.swift`, `Sources/SettingsViews.swift` |
 
 ## Build and install
 

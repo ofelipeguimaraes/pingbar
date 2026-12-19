@@ -46,6 +46,7 @@ struct EchoResult: Equatable, Sendable {
     var sent = 0
     var received = 0
     var latency: Double?
+    var replies: Set<Int> = []
 
     static func parse(_ output: String) -> Self {
         var result = Self()
@@ -58,6 +59,9 @@ struct EchoResult: Equatable, Sendable {
             } else if let measurement = line.split(separator: "=").last, line.contains("min/avg/max") {
                 let fields = measurement.trimmingCharacters(in: .whitespaces).split(separator: "/")
                 if fields.count > 1 { result.latency = Double(fields[1]) }
+            } else if line.contains("bytes from"), let sequence = line.range(of: "icmp_seq=") {
+                let digits = line[sequence.upperBound...].prefix(while: \.isNumber)
+                if let number = Int(digits) { result.replies.insert(number) }
             }
         }
         return result
@@ -72,7 +76,7 @@ enum EchoProbe {
         let output = Pipe()
         let deadline = Double(count - 1) * 0.2 + 2
         process.executableURL = URL(fileURLWithPath: ipv6 ? "/sbin/ping6" : "/sbin/ping")
-        let common = ["-n", "-q", "-c", String(count), "-i", "0.2"]
+        let common = ["-n", "-c", String(count), "-i", "0.2"]
         process.arguments = common + (ipv6 ? [] : ["-W", "1000"]) + [target.address]
         process.environment = ["LC_ALL": "C"]
         process.standardOutput = output
@@ -90,12 +94,12 @@ enum EchoProbe {
                     continuation.resume(returning: EchoResult())
                     return
                 }
-                process.terminationHandler = { _ in
-                    let data = output.fileHandleForReading.readDataToEndOfFile()
-                    continuation.resume(returning: EchoResult.parse(String(decoding: data, as: UTF8.self)))
-                }
                 do {
                     try process.run()
+                    DispatchQueue.global(qos: .utility).async {
+                        let data = (try? output.fileHandleForReading.readToEnd()) ?? Data()
+                        continuation.resume(returning: EchoResult.parse(String(decoding: data, as: UTF8.self)))
+                    }
                 } catch {
                     continuation.resume(returning: EchoResult())
                 }
@@ -122,6 +126,8 @@ struct WebTarget: Identifiable, Sendable {
 }
 
 struct WebRound {
+    enum Grade { case fast, normal, slow }
+
     var readings: [URL: Double] = [:]
 
     var referenceMilliseconds: Double? {
@@ -130,12 +136,16 @@ struct WebRound {
         return values.count >= 2 ? values[values.count - 2] : nil
     }
 
+    var grade: Grade? {
+        guard let value = referenceMilliseconds else { return nil }
+        if value <= 300 { return .fast }
+        return value <= 800 ? .normal : .slow
+    }
+
     var hasResponse: Bool { WebTarget.references.contains { readings[$0.url] != nil } }
 }
 
 enum WebProbe {
-    static let slowThreshold = 800.0
-
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil

@@ -13,19 +13,19 @@ final class HoverStatusTests: XCTestCase {
         )
     }
 
-    func testSlowWithoutLossUsesTwoLines() {
+    func testModerateLatencyWithoutLossUsesNormalLabel() {
         let status = make(164, .good, .portuguese)
-        XCTAssertEqual(status.title, "Conexão lenta · 164 ms")
-        XCTAssertEqual(status.detail, "Sem perda de pacotes")
-        XCTAssertEqual(make(164, .good, .english).detail, "No packet loss")
+        XCTAssertEqual(status.title, "Conexão normal · 164 ms")
+        XCTAssertEqual(status.detail, "Sem perda observada")
+        XCTAssertEqual(make(164, .good, .english).detail, "No loss observed")
     }
 
     func testLossIsReportedFromTheSamplesSoFar() {
         let status = make(45, .good, loss: 12.5, samples: 8, .english)
         XCTAssertEqual(status.title, "Fast connection · 45 ms")
-        XCTAssertEqual(status.detail, "Losing 12.5% of packets")
+        XCTAssertEqual(status.detail, "12.5% packet loss")
         XCTAssertEqual(make(45, .good, loss: 5, samples: 40, .portuguese).detail,
-                       "Perdendo 5,0% dos pacotes")
+                       "5,0% de perda")
     }
 
     func testNeverDescribesAGuess() {
@@ -37,6 +37,26 @@ final class HoverStatusTests: XCTestCase {
             }
         }
         XCTAssertNil(make(312, .warning, samples: 0, .english).detail)
+    }
+
+    func testSustainedWebDelayWithGoodPingUsesWebTime() {
+        let hover = HoverStatus.make(
+            .init(latencyMs: 25, pingStatus: .good, lossPercent: 2.2, lossSampleCount: 90,
+                  offlineSeconds: 0, webIssue: .slow, webMilliseconds: 885),
+            language: .portuguese
+        )
+        XCTAssertEqual(hover.title, "Navegação lenta · 885 ms")
+        XCTAssertEqual(hover.detail, "2,2% de perda")
+    }
+
+    func testHighLatencyAloneDoesNotTriggerTheStrongestWarning() {
+        XCTAssertEqual(make(386, .warning, .portuguese).title, "Conexão lenta · 386 ms")
+        let hover = HoverStatus.make(
+            .init(latencyMs: 386, pingStatus: .warning, lossPercent: 6, lossSampleCount: 90,
+                  offlineSeconds: 0, broadInstability: true),
+            language: .portuguese
+        )
+        XCTAssertEqual(hover.title, "Conexão muito lenta · 386 ms")
     }
 
     func testOfflineCaptiveAndChecking() {

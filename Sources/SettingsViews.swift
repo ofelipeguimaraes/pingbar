@@ -154,6 +154,10 @@ struct ClassicImage: View {
 struct StatusView: View {
     @ObservedObject var model: StatusModel
     var quit: () -> Void
+    @State private var graph: Graph = .ping
+    @State private var destination: String?
+
+    private enum Graph { case ping, web, destinations }
 
     private var snapshot: StatusSnapshot { model.snapshot }
 
@@ -192,23 +196,106 @@ struct StatusView: View {
     }
 
     private var latencyCard: some View {
-        SettingsSection(title: L10n.text(.statusLatency)) {
-            Group {
-                if snapshot.pings.count < 2 {
-                    Text(L10n.text(.statusNoData))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 140)
-                } else {
-                    LatencyChart(pings: snapshot.pings)
-                        .frame(height: 140)
-                }
+        SettingsSection {
+            Picker("", selection: $graph) {
+                Text(L10n.text(.statusLatency)).tag(Graph.ping)
+                Text(L10n.text(.statusWeb)).tag(Graph.web)
+                Text(L10n.text(.statusDestinations)).tag(Graph.destinations)
             }
-            .padding(.vertical, 12)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.top, 10)
+
+            switch graph {
+            case .ping:
+                chart(snapshot.pings)
+            case .web:
+                if let grade = snapshot.web.grade, let value = snapshot.web.referenceMilliseconds {
+                    HStack {
+                        Text(L10n.text(webGradeKey(grade)))
+                        Spacer()
+                        Text("\(Int(value.rounded())) ms").monospacedDigit()
+                    }
+                    .font(.system(size: 12))
+                    .padding(.top, 10)
+                }
+                chart(snapshot.webHistory)
+            case .destinations:
+                destinationDetails
+            }
         }
     }
 
+    private func webGradeKey(_ grade: WebRound.Grade) -> L10n.Key {
+        switch grade {
+        case .fast: return .webGradeFast
+        case .normal: return .webGradeNormal
+        case .slow: return .webGradeSlow
+        }
+    }
+
+    private func chart(_ series: [Int?]) -> some View {
+        Group {
+            if series.isEmpty {
+                Text(L10n.text(.statusNoData)).foregroundStyle(.secondary)
+            } else {
+                LatencyChart(pings: series)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 134, maxHeight: 134)
+        .padding(.vertical, 12)
+    }
+
+    private var destinationDetails: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if let selected = snapshot.destinations.first(where: { $0.target.id == destination }) {
+                Button(L10n.text(.statusAllDestinations)) { destination = nil }
+                    .buttonStyle(.link)
+                HStack {
+                    Text(selected.target.address)
+                    Spacer()
+                    if let jitter = selected.jitterMs { Text(L10n.format(.statusJitter, jitter)) }
+                    if selected.sent > 0 { Text(L10n.format(.statusPackets, selected.lost, selected.sent)) }
+                }
+                .foregroundStyle(.secondary)
+                chart(selected.history)
+            } else {
+                ForEach(snapshot.destinations, id: \.target.id) { item in
+                    HStack {
+                        Button(item.target.name) { destination = item.target.id }
+                            .buttonStyle(.link)
+                        if item.target.name != item.target.address {
+                            Text(item.target.address).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(value(item.latestMs))
+                        if item.sent > 0 { Text(L10n.format(.statusPackets, item.lost, item.sent)) }
+                    }
+                }
+                if !snapshot.webTargets.isEmpty {
+                    Divider()
+                    ForEach(snapshot.webTargets) { target in
+                        HStack {
+                            Text(target.url.absoluteString)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            Text(value(snapshot.web.readings[target.id].map { Int($0.rounded()) }))
+                        }
+                    }
+                }
+            }
+        }
+        .font(.system(size: 11))
+        .padding(.vertical, 12)
+    }
+
+    private func value(_ milliseconds: Int?) -> String {
+        milliseconds.map { "\($0) ms" } ?? L10n.text(.statusNoReply)
+    }
+
     private var statTiles: some View {
-        let stats = PingStats(snapshot.pings)
+        let stats = PingStats(snapshot.pings.compactMap { $0 })
         func ms(_ value: Int?) -> String { value.map { "\($0) ms" } ?? "—" }
         return HStack(spacing: 10) {
             StatTile(title: L10n.text(.statusAverage), value: ms(stats?.average))
@@ -248,9 +335,11 @@ struct StatusView: View {
 
     private var footer: some View {
         HStack {
-            Text(L10n.format(.statusTesting, snapshot.host))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+            if snapshot.lossSamples > 0 {
+                Text(L10n.format(.statusPackets, snapshot.lostPackets, snapshot.lossSamples))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
             Button(action: quit) {
                 Label(L10n.text(.statusQuit), systemImage: "power")
@@ -283,28 +372,35 @@ struct StatTile: View {
 }
 
 struct LatencyChart: View {
-    var pings: [Int]
+    var pings: [Int?]
 
     var body: some View {
-        let color = Color(nsColor: DialIconRenderer.latencyColor(pings.last ?? 0))
-        let average = pings.reduce(0, +) / max(1, pings.count)
+        let color = Color(nsColor: DialIconRenderer.latencyColor(pings.compactMap { $0 }.last ?? 0))
+        let points = pings.enumerated().filter { $0.element != nil }
+        let stats = PingStats(points.compactMap(\.element))
+        let slots = max(1, pings.count - 1)
         Chart {
-            ForEach(Array(pings.enumerated()), id: \.offset) { index, ms in
-                AreaMark(x: .value("#", index), y: .value("ms", ms))
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(LinearGradient(
-                        colors: [color.opacity(0.35), color.opacity(0.02)],
-                        startPoint: .top, endPoint: .bottom
-                    ))
-                LineMark(x: .value("#", index), y: .value("ms", ms))
-                    .interpolationMethod(.catmullRom)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .foregroundStyle(color)
+            ForEach(points, id: \.offset) { index, value in
+                if let value {
+                    LineMark(x: .value(L10n.text(.statusLatency), index), y: .value(L10n.text(.unitMs), value),
+                             series: .value(L10n.text(.statusLatency), pings.prefix(index).filter { $0 == nil }.count))
+                        .foregroundStyle(color)
+                    PointMark(x: .value(L10n.text(.statusLatency), index), y: .value(L10n.text(.unitMs), value))
+                        .symbolSize(8)
+                        .foregroundStyle(color)
+                }
             }
-            RuleMark(y: .value("avg", average))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                .foregroundStyle(Color.secondary.opacity(0.6))
+            ForEach(pings.indices.filter { pings[$0] == nil }, id: \.self) { index in
+                RuleMark(x: .value(L10n.text(.statusNoReply), index))
+                    .foregroundStyle(Color.orange.opacity(0.3))
+            }
+            if let stats {
+                RuleMark(y: .value(L10n.text(.statusAverage), stats.average))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                    .foregroundStyle(Color.secondary.opacity(0.6))
+            }
         }
+        .chartXScale(domain: 0...slots)
         .chartXAxis(.hidden)
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
@@ -438,6 +534,14 @@ struct NetworkView: View {
         SettingsSection(title: L10n.text(.netTestSection)) {
             SettingsRow(title: L10n.text(.netInterval)) {
                 NumberField(value: $model.values.interval, unit: L10n.text(.unitSeconds))
+            }
+            SettingsRow(
+                title: L10n.text(.netTargets),
+                subtitle: model.problems.contains(.targets) ? L10n.text(.netInvalidTargets) : L10n.text(.netTargetsHint)
+            ) {
+                TextField("", text: $model.values.pingTargets)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 240)
             }
             SettingsRow(
                 title: L10n.text(.netHost),

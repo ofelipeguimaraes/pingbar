@@ -1,30 +1,40 @@
 import Cocoa
 
-/// What the hover label says: a short title line, an optional detail line, and the dot color.
-/// Every sentence states something measured, never a guess.
+/// The menu bar summary uses the recent connection grade and observed packet loss.
 struct HoverStatus: Equatable {
     let title: String
     let detail: String?
     let dotColor: NSColor
 
-    /// Both lines in one string, for accessibility and the Status tab.
     var text: String { [title, detail].compactMap { $0 }.joined(separator: " · ") }
 
     struct Input {
         var latencyMs: Int?
-        var pingStatus: PingManager.PingStatus?   // nil before the first result
+        var pingStatus: PingManager.PingStatus?
         var lossPercent: Double
         var lossSampleCount: Int
         var offlineSeconds: Int
+        var highLatencyThreshold: Int = 200
+        var broadInstability = false
+        var webIssue: PingManager.WebIssue?
+        var webMilliseconds: Int?
     }
 
     static func make(_ input: Input, language: AppLanguage = AppLanguage.resolved()) -> HoverStatus {
         func t(_ key: L10n.Key) -> String { L10n.text(key, language: language) }
 
-        guard let status = input.pingStatus else {
-            return HoverStatus(title: t(.hoverChecking), detail: nil, dotColor: .systemGray)
+        let loss: String?
+        if input.lossSampleCount == 0 {
+            loss = nil
+        } else if input.lossPercent == 0 {
+            loss = t(.hoverNoLoss)
+        } else {
+            loss = L10n.format(.hoverLosing, L10n.percent(input.lossPercent, language: language), language: language)
         }
-        switch status {
+
+        switch input.pingStatus {
+        case nil:
+            return HoverStatus(title: t(.hoverChecking), detail: nil, dotColor: .systemGray)
         case .captivePortal:
             return HoverStatus(title: t(.hoverCaptive), detail: t(.hoverCaptiveDetail), dotColor: .systemPurple)
         case .bad:
@@ -33,30 +43,35 @@ struct HoverStatus: Equatable {
                 detail: L10n.format(.hoverOfflineDetail, max(0, input.offlineSeconds), language: language),
                 dotColor: .systemGray
             )
+        case .limited:
+            return HoverStatus(title: t(.hoverUnstable), detail: loss, dotColor: .systemOrange)
+        case .reachableWithoutPing:
+            return HoverStatus(title: t(.hoverPingUnavailable), detail: t(.hoverWebReachable), dotColor: .systemGray)
         case .good, .warning:
-            let ms = input.latencyMs ?? 0
-            let speed: L10n.Key
-            switch ms {
-            case ..<50: speed = .hoverFast
-            case 50..<100: speed = .hoverGood
-            case 100..<200: speed = .hoverSlow
-            default: speed = .hoverVerySlow
+            guard let ms = input.latencyMs else {
+                return HoverStatus(title: t(.hoverChecking), detail: loss, dotColor: .systemGray)
             }
-            let detail: String?
-            if input.lossSampleCount == 0 {
-                detail = nil
-            } else if input.lossPercent < 0.05 {
-                detail = t(.hoverNoLoss)
-            } else {
-                detail = L10n.format(
-                    .hoverLosing, L10n.percent(input.lossPercent, language: language), language: language
+            if ms >= input.highLatencyThreshold {
+                let severeLatency = Double(ms) >= max(350, Double(input.highLatencyThreshold) * 1.75)
+                let corroborated = input.broadInstability || input.webIssue != nil
+                let severe = severeLatency && corroborated
+                return HoverStatus(
+                    title: "\(t(severe ? .hoverVerySlow : .hoverSlow)) · \(ms) ms",
+                    detail: loss,
+                    dotColor: severe ? .systemRed : .systemOrange
                 )
             }
-            return HoverStatus(
-                title: "\(t(speed)) · \(ms) ms",
-                detail: detail,
-                dotColor: DialIconRenderer.latencyColor(ms)
-            )
+            if input.broadInstability {
+                return HoverStatus(title: "\(t(.hoverUnstable)) · \(ms) ms", detail: loss, dotColor: .systemOrange)
+            }
+            if input.webIssue == .slow, let webMs = input.webMilliseconds {
+                return HoverStatus(title: "\(t(.hoverSlowWeb)) · \(webMs) ms", detail: loss, dotColor: .systemOrange)
+            }
+            if input.webIssue == .unavailable {
+                return HoverStatus(title: t(.hoverWebUnavailable), detail: loss, dotColor: .systemOrange)
+            }
+            let speed: L10n.Key = ms < 50 ? .hoverFast : .hoverGood
+            return HoverStatus(title: "\(t(speed)) · \(ms) ms", detail: loss, dotColor: .systemGreen)
         }
     }
 }

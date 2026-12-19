@@ -10,6 +10,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dnsRevertedForOutage = false
     private var customDNSBeforeCaptive: String?
     private var latestLatencyMs: Int?
+    private var typicalLatencyMs: Int?
     private var latestPingStatus: PingManager.PingStatus = .bad
     private var hasPingResult = false
     private let hoverLabel = HoverLabelController()
@@ -179,7 +180,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         switch IconStyle.current {
         case .classic:
             button.image = StatusIconRenderer.render(
-                latencyMs: latestLatencyMs,
+                latencyMs: gaugeLatency,
                 lossLevel: pingManager.lossTracker.level,
                 pingStatus: latestPingStatus,
                 hasEnoughLossSamples: pingManager.lossTracker.hasEnoughSamples
@@ -187,7 +188,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         case .dial:
             button.image = DialIconRenderer.render(
                 .init(
-                    latencyMs: latestLatencyMs,
+                    latencyMs: gaugeLatency,
                     pingStatus: hasPingResult ? latestPingStatus : .good,
                     lossLevel: pingManager.lossTracker.level,
                     hasEnoughLossSamples: pingManager.lossTracker.hasEnoughSamples
@@ -199,14 +200,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if hoverLabel.isVisible { hoverLabel.update(hoverStatus()) }
     }
 
+    private var gaugeLatency: Int? { latestLatencyMs.map { typicalLatencyMs ?? $0 } }
+
     private func hoverStatus() -> HoverStatus {
         let offlineSeconds = pingManager.offlineSince.map { Int(Date().timeIntervalSince($0)) } ?? 0
         return HoverStatus.make(.init(
-            latencyMs: latestLatencyMs,
+            latencyMs: typicalLatencyMs,
             pingStatus: hasPingResult ? latestPingStatus : nil,
             lossPercent: pingManager.lossTracker.lossPercent,
             lossSampleCount: pingManager.lossTracker.sampleCount,
-            offlineSeconds: offlineSeconds
+            offlineSeconds: offlineSeconds,
+            highLatencyThreshold: pingManager.highPingThreshold,
+            broadInstability: pingManager.hasBroadInstability,
+            webIssue: pingManager.confirmedWebIssue,
+            webMilliseconds: pingManager.web.referenceMilliseconds.map { Int($0.rounded()) }
         ))
     }
 
@@ -217,19 +224,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return StatusSnapshot(
             headline: hoverStatus(),
             icon: .init(
-                latencyMs: latestLatencyMs,
+                latencyMs: gaugeLatency,
                 pingStatus: hasPingResult ? latestPingStatus : .good,
                 lossLevel: tracker.level,
                 hasEnoughLossSamples: tracker.hasEnoughSamples
             ),
-            pings: pingManager.recentPings,
+            pings: pingManager.pingHistory,
+            webHistory: pingManager.webHistory,
+            destinations: pingManager.destinations,
+            webTargets: pingManager.webTargets,
+            web: pingManager.web,
             lossPercent: tracker.lossPercent,
             lossSamples: tracker.sampleCount,
+            lostPackets: pingManager.lossCount,
             interfaces: UserDefaults.standard.showNetworkInterfaces
                 ? NetworkUtilities.localInterfaceAddresses().map { (name: $0.0, address: $0.1) }
                 : nil,
-            dnsServers: currentDNSSummary(from: NetworkUtilities.currentDNSResolvers()),
-            host: NetworkSettings.load().hostName
+            dnsServers: currentDNSSummary(from: NetworkUtilities.currentDNSResolvers())
         )
     }
 
@@ -254,11 +265,20 @@ extension AppDelegate {
             self.hasPingResult = true
             self.latestPingStatus = result.status
             self.latestLatencyMs = result.latencyMs
+            self.typicalLatencyMs = result.typicalMs
             self.handleDNSRevert(for: result.status)
             self.renderIcon()
             self.settingsWindow?.refreshStatus()
         }
-        pingManager.onPacketLossUpdated = { [weak self] in
+        pingManager.onReset = { [weak self] in
+            guard let self else { return }
+            self.hasPingResult = false
+            self.latestLatencyMs = nil
+            self.typicalLatencyMs = nil
+            self.renderIcon()
+            self.settingsWindow?.refreshStatus()
+        }
+        pingManager.onDetailsUpdated = { [weak self] in
             guard let self else { return }
             self.renderIcon()
             self.settingsWindow?.refreshStatus()
@@ -273,7 +293,7 @@ extension AppDelegate {
             forKey: UserDefaultsKey.restoreCustomDNSAfterCaptive
         )
         switch status {
-        case .good, .warning:
+        case .good, .warning, .reachableWithoutPing:
             guard dnsRevertedForOutage,
                   restoreDNS,
                   let custom = customDNSBeforeCaptive,
@@ -304,7 +324,7 @@ extension AppDelegate {
                 ? lastCustom : nil
             _ = DNSManager.setDNS(service: service, dnsArg: "Empty")
             dnsRevertedForOutage = true
-        case .captivePortal:
+        case .captivePortal, .limited:
             break
         }
     }

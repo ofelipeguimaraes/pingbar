@@ -39,8 +39,8 @@ The preferences window allows you to configure:
 
 ## Features
 
-- **Live Network Status**: Pings a configurable host (default: Google) and shows latency and packet loss together in a single menu bar icon.
-- **Packet Loss Monitoring**: Measures loss passively from the regular ping stream or actively with configurable burst probes.
+- **Live Network Status**: Pings three networks (Cloudflare, Google and Quad9 by default) and shows recent latency and observed packet loss in the menu bar. A slow route alone leaves the connection grade unchanged.
+- **Packet Loss Monitoring**: Counts ICMP packets sent and replied to, using regular pings or configurable extra bursts.
 - **Historical Ping Graph**: Unicode sparkline graph and statistics (avg/min/max) for recent pings.
 - **Network Interface Info**: Displays active local IP addresses with interface names.
 - **DNS Resolver Display**: Shows current DNS resolvers for your default interface.
@@ -172,11 +172,12 @@ Access preferences via the menu bar icon → "Preferences…"
 | Setting                 | Description                                              | Default                |
 | ----------------------- | -------------------------------------------------------- | ---------------------- |
 | **Ping Interval**       | How often to ping the target (seconds)                   | 5.0                    |
-| **Target Host**         | URL or IP to ping                                        | https://www.google.com |
+| **Ping targets**        | Three distinct IPv4 or IPv6 addresses                    | Cloudflare, Google and Quad9 |
+| **Additional website**  | Supplemental response time in Status                     | https://www.google.com |
 | **High Ping Threshold** | Latency threshold for warning state (ms)                 | 200                    |
 | **Packet Loss Mode**    | Use the main ping stream (`Passive`) or active bursts (`Active`) for loss measurement | Passive |
 | **Active Probe Interval** | How often active packet loss bursts run (seconds)      | 30.0                   |
-| **Active Burst Size**   | Number of HEAD requests per active loss burst            | 5                      |
+| **Active Burst Size**   | Number of ICMP echo requests per destination in each active burst            | 5                      |
 | **Packet Loss Window**  | Number of recent results kept for packet loss            | 50                     |
 | **Loss Warning Threshold** | Packet loss percentage for yellow ring               | 3.0                    |
 | **Loss Bad Threshold**  | Packet loss percentage for red ring                      | 10.0                   |
@@ -204,9 +205,20 @@ PingBar now uses a combined icon instead of a single four-state dot:
 ### Packet Loss Modes
 
 - **Passive**: Uses only the normal scheduled ping results. This adds no extra traffic.
-- **Active**: Runs additional HEAD request bursts to the same host for faster packet loss sampling.
+- **Active**: Runs additional ICMP echo bursts to the three destinations for faster packet loss sampling.
 
 Captive portal detections are excluded from packet loss accounting.
+
+The menu bar grade uses recent per-destination median RTT. At least two destinations
+must support the latency grade. The strongest warning also requires instability
+across routes or a confirmed web problem. The Status window shows the graph, variation
+and packet counts separately.
+
+PingBar measures the time to response headers at three small HTTPS endpoints from
+Google, Cloudflare and UOL every 30 seconds. It shares the endpoints, sample count
+and 300/800 ms thresholds with NL Speed Test. A Web warning requires two consecutive
+slow rounds. Separate reachability checks distinguish an offline network from a
+network that still serves HTTPS when ping replies are absent.
 
 ### Captive Portal Handling
 
@@ -249,7 +261,7 @@ swift test --filter TestName
 
 ### Performance Tips
 
-- Use a reliable, fast target host for pinging
+- Choose stable destinations on different networks
 - Set reasonable ping intervals (5-10 seconds recommended)
 - Use `Passive` packet loss mode if you want zero additional background traffic
 - Use `Active` mode only when you need faster or denser packet loss sampling; low intervals and high burst sizes can create substantial traffic

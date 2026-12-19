@@ -1,43 +1,129 @@
 import Foundation
+import Network
 
 @MainActor
 final class PingManager {
+    enum PingStatus {
+        case good, warning, limited, reachableWithoutPing, bad, captivePortal
+    }
+
+    enum PacketLossMode: String {
+        case passive, active
+    }
+
+    struct PingResult {
+        let status: PingStatus
+        let latencyMs: Int?
+        let typicalMs: Int?
+    }
+
+    struct Destination {
+        let target: ProbeTarget
+        let history: [Int?]
+        var latestMs: Int? { history.last ?? nil }
+        let sent: Int
+        let lost: Int
+        let jitterMs: Int?
+    }
+
+    private struct Round {
+        let time: ContinuousClock.Instant
+        let latency: [ProbeTarget.ID: Double]
+    }
+
+    private struct LossSample {
+        let targetID: ProbeTarget.ID
+        let replied: Bool
+    }
+
     private var timer: Timer?
-    private var activeBurstTimer: Timer?
-    private var currentPingTask: URLSessionDataTask?
-    private var activeBurstTasks: [URLSessionDataTask] = []
-    private var isActiveBurstInFlight = false
-    private var lifecycleGeneration = 0
-    private var isRunning = false
-    private var url: URL
-    private var interval: TimeInterval
-    private var lastPingFailedAt: Date?
-    private var latestMainStatus: PingStatus = .bad
-    private var packetLossProbeInterval: TimeInterval = 30.0
-    private var packetLossBurstSize: Int = 5
-    private(set) var packetLossWindowSize = 50
+    private var activeTimer: Timer?
+    private var webTimer: Timer?
+    private var pathMonitor: NWPathMonitor?
+    private var path: NWPath?
+    private var pingTask: Task<Void, Never>?
+    private var burstTask: Task<Void, Never>?
+    private var webTask: Task<Void, Never>?
+    private var generation = 0
+    private var interval = 5.0
+    private var activeInterval = 30.0
+    private var burstSize = 5
     private var highPingThresholdValue = 200
+    private var customTargets: [ProbeTarget]?
+    private var configuredWebsite = URL(string: "https://www.google.com")!
+    private var rounds: [Round] = []
+    private var lossSamples: [LossSample] = []
+    private var consecutiveMisses = 0
+    private var latestStatus: PingStatus?
+    private var webIssue: WebIssue?
+    private var consecutiveWebIssues = 0
+
+    enum WebIssue: Equatable {
+        case slow, unavailable
+    }
 
     var onPingResult: ((PingResult) -> Void)?
-    var onPacketLossUpdated: (() -> Void)?
+    var onReset: (() -> Void)?
+    var onDetailsUpdated: (() -> Void)?
+
+    private(set) var offlineSince: Date?
+    private(set) var packetLossMode: PacketLossMode = .passive
+    private(set) var packetLossWindowSize = 50
+    let lossTracker = LossTracker()
+    private(set) var pingHistory: [Int?] = []
+    private(set) var webHistory: [Int?] = []
+    private(set) var web = WebRound()
+    private(set) var confirmedWebIssue: WebIssue?
 
     var highPingThreshold: Int {
         get { highPingThresholdValue }
         set {
-            let clamped = max(1, newValue)
-            highPingThresholdValue = clamped
-            UserDefaults.standard.set(clamped, forKey: UserDefaultsKey.highPingThreshold)
+            highPingThresholdValue = max(1, newValue)
+            UserDefaults.standard.set(highPingThresholdValue, forKey: UserDefaultsKey.highPingThreshold)
         }
     }
 
-    private(set) var packetLossMode: PacketLossMode = .passive
-    private(set) var recentPings: [Int] = []
-    private(set) var lossTracker = LossTracker()
-    private let maxRecentPings = 30
+    var currentHost: String { configuredWebsite.host ?? configuredWebsite.absoluteString }
+    var currentWebsite: WebTarget { WebTarget(name: currentHost, url: configuredWebsite) }
+    var recentPings: [Int] { pingHistory.compactMap { $0 } }
+    var lossCount: Int { lossSamples.filter { !$0.replied }.count }
+
+    var destinations: [Destination] {
+        targets.map { target in
+            let samples = lossSamples.filter { $0.targetID == target.id }
+            let values = recentRounds.map { $0.latency[target.id] }
+            let deltas = zip(values, values.dropFirst()).compactMap { previous, current -> Double? in
+                guard let previous, let current else { return nil }
+                return abs(current - previous)
+            }
+            let jitter = deltas.count >= 4 ? Self.median(deltas) : nil
+            return Destination(target: target, history: rounds.map { milliseconds($0.latency[target.id]) },
+                               sent: samples.count, lost: samples.filter { !$0.replied }.count,
+                               jitterMs: milliseconds(jitter))
+        }
+    }
+
+    var hasBroadInstability: Bool {
+        let targets = destinations
+        let elevatedJitter = targets.filter { ($0.jitterMs ?? 0) >= 40 }.count
+        let repeatedLoss = targets.filter {
+            $0.sent >= 10 && $0.lost >= 2 && Double($0.lost) / Double($0.sent) >= 0.05
+        }.count
+        return elevatedJitter >= 2 || repeatedLoss >= 2
+    }
+
+    private var recentRounds: [Round] {
+        let time = ContinuousClock.now
+        return rounds.filter { $0.time.duration(to: time) <= .seconds(max(30, interval * 3)) }
+    }
+
+    private var targets: [ProbeTarget] {
+        if let customTargets { return customTargets }
+        if let path, !path.supportsIPv4, path.supportsIPv6 { return ProbeTarget.ipv6 }
+        return ProbeTarget.ipv4
+    }
 
     init() {
-        self.url = URL(string: "https://www.google.com")!
-        self.interval = 5.0
         reloadSettingsFromDefaults(restartIfRunning: false)
     }
 
@@ -48,301 +134,247 @@ final class PingManager {
     }
 
     func reloadSettingsFromDefaults(restartIfRunning: Bool = true) {
-        let defaults = UserDefaults.standard
-        let wasRunning = isRunning
+        let settings = NetworkSettings.load()
+        if let url = URL(string: settings.host), ["http", "https"].contains(url.scheme), url.host != nil {
+            configuredWebsite = url
+        }
+        customTargets = ProbeTarget.custom(settings.pingTargets)
+        interval = max(1, settings.interval)
+        highPingThresholdValue = max(1, settings.highPing)
         let previousMode = packetLossMode
-
-        let host = defaults.string(forKey: UserDefaultsKey.pingHost) ?? "https://www.google.com"
-        url = URL(string: host) ?? URL(string: "https://www.google.com")!
-
-        let intervalValue = defaults.double(forKey: UserDefaultsKey.pingInterval)
-        interval = intervalValue > 0 ? intervalValue : 5.0
-
-        let threshold = defaults.integer(forKey: UserDefaultsKey.highPingThreshold).nonZeroOr(200)
-        highPingThresholdValue = max(1, threshold)
-
-        let modeRaw = defaults.string(forKey: UserDefaultsKey.packetLossMode) ?? ""
-        packetLossMode = PacketLossMode(rawValue: modeRaw) ?? .passive
-        let windowVal = defaults.integer(forKey: UserDefaultsKey.packetLossWindowSize)
-        packetLossWindowSize = max(10, min(windowVal.nonZeroOr(50), 500))
-        let probeVal = defaults.double(forKey: UserDefaultsKey.packetLossProbeInterval)
-        packetLossProbeInterval = max(1.0, probeVal.nonZeroOr(30.0))
-        let burstVal = defaults.integer(forKey: UserDefaultsKey.packetLossBurstSize)
-        packetLossBurstSize = max(1, min(burstVal.nonZeroOr(5), 100))
-
-        let warningThreshold = defaults.double(forKey: UserDefaultsKey.packetLossWarningThreshold).nonZeroOr(3.0)
-        let badThreshold = defaults.double(forKey: UserDefaultsKey.packetLossBadThreshold).nonZeroOr(10.0)
-        lossTracker.updateConfiguration(.init(
-            windowSize: packetLossWindowSize,
-            warningThreshold: warningThreshold,
-            badThreshold: badThreshold
-        ))
-
+        packetLossMode = settings.activeLoss ? .active : .passive
+        activeInterval = max(1, settings.probeInterval)
+        burstSize = min(100, max(1, settings.burstSize))
+        packetLossWindowSize = min(500, max(10, settings.windowSize))
+        lossTracker.updateConfiguration(.init(windowSize: packetLossWindowSize,
+                                              warningThreshold: settings.warnThreshold,
+                                              badThreshold: settings.badThreshold))
         if previousMode != packetLossMode {
             lossTracker.reset()
-            onPacketLossUpdated?()
+            lossSamples.removeAll()
+            onDetailsUpdated?()
         }
-
-        if restartIfRunning, wasRunning {
-            start()
-        }
+        if restartIfRunning, pathMonitor != nil { start() }
     }
 
     func start() {
         stop()
-        isRunning = true
-
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            guard let self else { return }
+        reset()
+        let monitor = NWPathMonitor()
+        pathMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self, weak monitor] path in
             Task { @MainActor in
+                guard let self, let monitor, self.pathMonitor === monitor, self.path != path else { return }
+                self.reset()
+                self.path = path
                 self.ping()
+                self.measureWeb()
+                if self.packetLossMode == .active { self.runActiveBurst() }
             }
         }
-
-        if packetLossMode == .active {
-            let probeInterval = packetLossProbeInterval
-            activeBurstTimer = Timer.scheduledTimer(withTimeInterval: probeInterval, repeats: true) { [weak self] _ in
-                guard let self else { return }
-                Task { @MainActor in
-                    self.runActiveBurst()
-                }
-            }
-        }
-
-        ping()
-        if packetLossMode == .active {
-            runActiveBurst()
-        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
+        timer = schedule(interval) { $0.ping() }
+        webTimer = schedule(30) { $0.measureWeb() }
+        if packetLossMode == .active { activeTimer = schedule(activeInterval) { $0.runActiveBurst() } }
     }
 
     func stop() {
-        lifecycleGeneration += 1
-        isRunning = false
         timer?.invalidate()
-        timer = nil
-        activeBurstTimer?.invalidate()
-        activeBurstTimer = nil
-        currentPingTask?.cancel()
-        currentPingTask = nil
-        activeBurstTasks.forEach { $0.cancel() }
-        activeBurstTasks.removeAll()
-        isActiveBurstInFlight = false
+        activeTimer?.invalidate()
+        webTimer?.invalidate()
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        path = nil
+        cancelProbes()
     }
 
-    /// When the current outage started, or nil while the network answers.
-    var offlineSince: Date? { lastPingFailedAt }
+    private func schedule(_ interval: TimeInterval, action: @escaping @MainActor (PingManager) -> Void) -> Timer {
+        Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.pathMonitor != nil else { return }
+                action(self)
+            }
+        }
+    }
 
-    var currentHost: String {
-        url.host ?? url.absoluteString
+    private func cancelProbes() {
+        generation += 1
+        pingTask?.cancel()
+        burstTask?.cancel()
+        webTask?.cancel()
+        pingTask = nil
+        burstTask = nil
+        webTask = nil
+    }
+
+    private func reset() {
+        cancelProbes()
+        rounds.removeAll()
+        lossSamples.removeAll()
+        pingHistory.removeAll()
+        webHistory.removeAll()
+        lossTracker.reset()
+        offlineSince = nil
+        latestStatus = nil
+        consecutiveMisses = 0
+        web = WebRound()
+        webIssue = nil
+        consecutiveWebIssues = 0
+        confirmedWebIssue = nil
+        onReset?()
     }
 
     private func ping() {
-        let generation = lifecycleGeneration
-        let task = makeProbeTask(for: url, captureLatency: true) { [weak self] success, latencyMs in
-            guard let self else { return }
-            Task { @MainActor [weak self] in
-                guard let self, self.lifecycleGeneration == generation else { return }
-                self.currentPingTask = nil
-                if success {
-                    self.handleSuccessfulPing(latencyMs: latencyMs ?? 0)
-                } else {
-                    self.handleFailedPing(generation: generation)
-                }
-            }
+        guard path != nil, pingTask == nil else { return }
+        if path?.status == .unsatisfied {
+            if offlineSince == nil { offlineSince = Date() }
+            latestStatus = .bad
+            appendPing(nil)
+            onPingResult?(PingResult(status: .bad, latencyMs: nil, typicalMs: nil))
+            return
         }
-        currentPingTask = task
-        task.resume()
-    }
+        let generation = self.generation
+        let targets = self.targets
+        pingTask = Task { [weak self] in
+            let reports = await Self.echoes(targets, count: 1)
+            guard let self, !Task.isCancelled, self.generation == generation else { return }
+            let latency = reports.compactMapValues(\.latency)
+            let time = ContinuousClock.now
+            rounds.append(Round(time: time, latency: latency))
+            if rounds.count > 120 { rounds.removeFirst() }
 
-    private func handleSuccessfulPing(latencyMs: Int) {
-        lastPingFailedAt = nil
-        latestMainStatus = latencyMs > highPingThresholdValue ? .warning : .good
-        recentPings.append(latencyMs)
-        if recentPings.count > maxRecentPings {
-            recentPings.removeFirst(recentPings.count - maxRecentPings)
-        }
+            let value = Self.quorum(Array(latency.values))
+            appendPing(milliseconds(value))
 
-        let result = PingResult(
-            status: latestMainStatus,
-            message: "Ping: \(latencyMs)ms",
-            latencyMs: latencyMs,
-            success: true,
-            isCountable: true
-        )
-        recordPassiveLossIfNeeded(result)
-        onPingResult?(result)
-    }
-
-    private func handleFailedPing(generation: Int) {
-        detectCaptivePortal { [weak self] isCaptive in
-            guard let self else { return }
-            Task { @MainActor [weak self] in
-                guard let self, self.lifecycleGeneration == generation else { return }
-                if isCaptive {
-                    self.latestMainStatus = .captivePortal
-                    let result = PingResult(
-                        status: .captivePortal,
-                        message: "Captive Portal Detected",
-                        latencyMs: nil,
-                        success: false,
-                        isCountable: false
-                    )
-                    self.recordPassiveLossIfNeeded(result)
-                    self.onPingResult?(result)
-                } else {
-                    self.latestMainStatus = .bad
-                    if self.lastPingFailedAt == nil {
-                        self.lastPingFailedAt = Date()
+            var status: PingStatus
+            if latency.isEmpty {
+                consecutiveMisses += 1
+                if consecutiveMisses >= 2 {
+                    let check = await WebProbe.round(samples: 1)
+                    guard !Task.isCancelled, self.generation == generation else { return }
+                    if check.hasResponse {
+                        status = .reachableWithoutPing
+                    } else {
+                        status = await WebProbe.captivePortal() ? .captivePortal : .bad
+                        guard !Task.isCancelled, self.generation == generation else { return }
                     }
-                    let downFor = Int(Date().timeIntervalSince(self.lastPingFailedAt ?? Date()))
-                    let result = PingResult(
-                        status: .bad,
-                        message: "No Network (\(downFor)s)",
-                        latencyMs: nil,
-                        success: false,
-                        isCountable: true
-                    )
-                    self.recordPassiveLossIfNeeded(result)
-                    self.onPingResult?(result)
+                } else {
+                    status = .limited
                 }
+            } else {
+                consecutiveMisses = 0
+                status = value == nil ? .limited : .good
             }
-        }
-    }
 
-    private func recordPassiveLossIfNeeded(_ result: PingResult) {
-        guard packetLossMode == .passive else { return }
-        lossTracker.record(success: result.success, isCountable: result.isCountable)
+            if status == .bad {
+                if offlineSince == nil { offlineSince = Date() }
+            } else {
+                offlineSince = nil
+            }
+
+            if status == .captivePortal, latestStatus != .captivePortal {
+                lossTracker.reset()
+                lossSamples.removeAll()
+            }
+            latestStatus = status
+            if packetLossMode == .passive, status != .captivePortal { recordLoss(reports, targets: targets) }
+
+            let recent = recentRounds
+            let typical = targets.compactMap { target -> Double? in
+                let observations = recent.compactMap { $0.latency[target.id] }
+                return observations.count >= 3 ? Self.median(observations) : nil
+            }
+            let typicalMs = milliseconds(Self.quorum(typical))
+            if status == .good, let typicalMs, typicalMs >= highPingThreshold { status = .warning }
+            pingTask = nil
+            onPingResult?(PingResult(status: status, latencyMs: milliseconds(value), typicalMs: typicalMs))
+        }
     }
 
     private func runActiveBurst() {
-        guard packetLossMode == .active else { return }
-        guard latestMainStatus != .captivePortal else { return }
-        guard !isActiveBurstInFlight else { return }
-
-        let generation = lifecycleGeneration
-        isActiveBurstInFlight = true
-        activeBurstTasks.removeAll()
-
-        let group = DispatchGroup()
-        let counter = BurstCounter()
-
-        for _ in 0..<packetLossBurstSize {
-            group.enter()
-            let task = makeProbeTask(for: url, captureLatency: false) { success, _ in
-                counter.record(success: success)
-                group.leave()
-            }
-            activeBurstTasks.append(task)
-            task.resume()
-        }
-
-        group.notify(queue: .main) { [weak self] in
-            guard let self, self.lifecycleGeneration == generation else { return }
-            self.activeBurstTasks.removeAll()
-            self.isActiveBurstInFlight = false
-            guard self.packetLossMode == .active, self.latestMainStatus != .captivePortal else { return }
-            let summary = counter.snapshot()
-            for _ in 0..<summary.successes {
-                self.lossTracker.record(success: true)
-            }
-            for _ in 0..<summary.failures {
-                self.lossTracker.record(success: false)
-            }
-            self.onPacketLossUpdated?()
+        guard path?.status == .satisfied, burstTask == nil, latestStatus != .captivePortal else { return }
+        let generation = self.generation
+        let targets = self.targets
+        let count = burstSize
+        burstTask = Task { [weak self] in
+            let reports = await Self.echoes(targets, count: count)
+            guard let self, !Task.isCancelled, self.generation == generation else { return }
+            burstTask = nil
+            guard latestStatus != .captivePortal else { return }
+            recordLoss(reports, targets: targets)
+            onDetailsUpdated?()
         }
     }
 
-}
-
-private extension PingManager {
-    func makeProbeTask(
-        for targetURL: URL,
-        captureLatency: Bool,
-        completion: @escaping @Sendable (Bool, Int?) -> Void
-    ) -> URLSessionDataTask {
-        let start = captureLatency ? Date() : nil
-        var request = URLRequest(url: targetURL)
-        request.httpMethod = "HEAD"
-        request.timeoutInterval = 3.0
-        return URLSession.shared.dataTask(with: request) { _, _, error in
-            let latencyMs = start.map { Int(Date().timeIntervalSince($0) * 1000) }
-            completion(error == nil, error == nil ? latencyMs : nil)
+    private static func echoes(_ targets: [ProbeTarget], count: Int) async -> [String: EchoResult] {
+        await withTaskGroup(of: (String, EchoResult).self) { group in
+            for target in targets { group.addTask { (target.id, await EchoProbe.run(target, count: count)) } }
+            var reports: [String: EchoResult] = [:]
+            for await (id, report) in group { reports[id] = report }
+            return reports
         }
     }
 
-    func detectCaptivePortal(completion: @escaping @Sendable (Bool) -> Void) {
-        guard let captiveURL = URL(string: "http://www.gstatic.com/generate_204") else {
-            completion(false)
-            return
+    private func recordLoss(_ reports: [String: EchoResult], targets: [ProbeTarget]) {
+        let rounds = reports.values.map(\.sent).max() ?? 0
+        for index in 0..<rounds {
+            for target in targets {
+                guard let report = reports[target.id], index < report.sent else { continue }
+                let success = report.replies.contains(index)
+                lossSamples.append(LossSample(targetID: target.id, replied: success))
+                lossTracker.record(success: success)
+            }
         }
-        var request = URLRequest(url: captiveURL)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 3.0
-        let task = URLSession.shared.dataTask(with: request) { _, response, _ in
-            if let http = response as? HTTPURLResponse {
-                completion(http.statusCode != 204)
+        if lossSamples.count > packetLossWindowSize { lossSamples.removeFirst(lossSamples.count - packetLossWindowSize) }
+    }
+
+    private func measureWeb() {
+        guard path?.status == .satisfied, webTask == nil else { return }
+        let generation = self.generation
+        let webTargets = self.webTargets
+        webTask = Task { [weak self] in
+            let round = await WebProbe.round(targets: webTargets)
+            guard let self, !Task.isCancelled, self.generation == generation else { return }
+            web = round
+            webHistory.append(milliseconds(round.referenceMilliseconds))
+            if webHistory.count > 120 { webHistory.removeFirst() }
+
+            let issue: WebIssue?
+            if round.grade == .slow {
+                issue = .slow
             } else {
-                completion(false)
+                issue = round.hasResponse ? nil : .unavailable
             }
-        }
-        task.resume()
-    }
-}
-
-extension PingManager {
-    enum PingStatus {
-        case good, warning, bad, captivePortal
-    }
-
-    enum PacketLossMode: String {
-        case passive
-        case active
-
-        var displayName: String {
-            rawValue.capitalized
+            consecutiveWebIssues = issue == webIssue ? consecutiveWebIssues + 1 : 1
+            webIssue = issue
+            confirmedWebIssue = consecutiveWebIssues >= 2 ? issue : nil
+            webTask = nil
+            onDetailsUpdated?()
         }
     }
 
-    struct PingResult {
-        let status: PingStatus
-        let message: String
-        let latencyMs: Int?
-        let success: Bool
-        let isCountable: Bool
-    }
-}
-
-private final class BurstCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var successes = 0
-    private var failures = 0
-
-    func record(success: Bool) {
-        lock.lock()
-        if success {
-            successes += 1
-        } else {
-            failures += 1
-        }
-        lock.unlock()
+    var webTargets: [WebTarget] {
+        let references = WebTarget.references
+        return references.contains { $0.id == currentWebsite.id } ? references : references + [currentWebsite]
     }
 
-    func snapshot() -> (successes: Int, failures: Int) {
-        lock.lock()
-        let result = (successes, failures)
-        lock.unlock()
-        return result
+    private func appendPing(_ milliseconds: Int?) {
+        pingHistory.append(milliseconds)
+        if pingHistory.count > 120 { pingHistory.removeFirst() }
     }
-}
 
-private extension BinaryInteger {
-    func nonZeroOr(_ fallback: Self) -> Self {
-        self > 0 ? self : fallback
+    private func milliseconds(_ value: Double?) -> Int? { value.map { Int($0.rounded()) } }
+
+    private static func quorum(_ values: [Double]) -> Double? {
+        let sorted = values.sorted()
+        return sorted.count >= 2 ? sorted[sorted.count - 2] : nil
     }
-}
 
-private extension BinaryFloatingPoint {
-    func nonZeroOr(_ fallback: Self) -> Self {
-        self > 0 ? self : fallback
+    private static func median(_ values: [Double]) -> Double? {
+        guard !values.isEmpty else { return nil }
+        let sorted = values.sorted()
+        let middle = sorted.count / 2
+        if sorted.count.isMultiple(of: 2) { return (sorted[middle - 1] + sorted[middle]) / 2 }
+        return sorted[middle]
     }
 }

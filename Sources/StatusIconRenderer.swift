@@ -53,7 +53,7 @@ struct StatusIconRenderer {
         switch status {
         case .captivePortal:
             return NSColor.systemPurple
-        case .bad:
+        case .bad, .limited, .reachableWithoutPing:
             return NSColor(calibratedRed: 0.4, green: 0.4, blue: 0.4, alpha: 1.0) // dark gray
         case .good, .warning:
             guard let latency = latencyMs else {

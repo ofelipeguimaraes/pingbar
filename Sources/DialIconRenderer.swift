@@ -66,7 +66,7 @@ struct DialIconRenderer {
     }
 
     static func showsLossWarning(_ input: Input) -> Bool {
-        input.hasEnoughLossSamples && input.lossLevel != .good && input.pingStatus != .bad
+        input.hasEnoughLossSamples && input.lossLevel != .good && input.pingStatus != .bad && input.pingStatus != .reachableWithoutPing
             && input.pingStatus != .captivePortal
     }
 

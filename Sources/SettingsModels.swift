@@ -34,17 +34,22 @@ struct PingStats: Equatable {
 struct StatusSnapshot {
     var headline: HoverStatus
     var icon: DialIconRenderer.Input
-    var pings: [Int]
+    var pings: [Int?]
+    var webHistory: [Int?]
+    var destinations: [PingManager.Destination]
+    var webTargets: [WebTarget]
+    var web: WebRound
     var lossPercent: Double
     var lossSamples: Int
+    var lostPackets: Int
     var interfaces: [(name: String, address: String)]?   // nil when hidden in settings
     var dnsServers: String
-    var host: String
 
     static let empty = StatusSnapshot(
         headline: HoverStatus(title: "", detail: nil, dotColor: .systemGray),
         icon: .init(latencyMs: nil, pingStatus: .good, lossLevel: .good, hasEnoughLossSamples: false),
-        pings: [], lossPercent: 0, lossSamples: 0, interfaces: nil, dnsServers: "", host: ""
+        pings: [], webHistory: [], destinations: [], webTargets: [], web: WebRound(),
+        lossPercent: 0, lossSamples: 0, lostPackets: 0, interfaces: nil, dnsServers: ""
     )
 }
 
@@ -57,6 +62,7 @@ final class StatusModel: ObservableObject {
 struct NetworkSettings: Equatable {
     var interval: Double
     var host: String
+    var pingTargets: String
     var highPing: Int
     var activeLoss: Bool
     var probeInterval: Double
@@ -66,7 +72,7 @@ struct NetworkSettings: Equatable {
     var badThreshold: Double
 
     enum Problem: Equatable {
-        case host, thresholds
+        case host, targets, thresholds
     }
 
     static func load(from defaults: UserDefaults = .standard) -> NetworkSettings {
@@ -81,6 +87,7 @@ struct NetworkSettings: Equatable {
         return NetworkSettings(
             interval: double(UserDefaultsKey.pingInterval, 5),
             host: defaults.string(forKey: UserDefaultsKey.pingHost) ?? "https://www.google.com",
+            pingTargets: defaults.string(forKey: UserDefaultsKey.pingTargets) ?? "",
             highPing: int(UserDefaultsKey.highPingThreshold, 200),
             activeLoss: defaults.string(forKey: UserDefaultsKey.packetLossMode) == PingManager.PacketLossMode.active.rawValue,
             probeInterval: double(UserDefaultsKey.packetLossProbeInterval, 30),
@@ -102,6 +109,9 @@ struct NetworkSettings: Equatable {
         } else {
             found.append(.host)
         }
+        if !pingTargets.trimmingCharacters(in: .whitespaces).isEmpty, ProbeTarget.custom(pingTargets) == nil {
+            found.append(.targets)
+        }
         if badThreshold <= warnThreshold { found.append(.thresholds) }
         return found
     }
@@ -112,6 +122,7 @@ struct NetworkSettings: Equatable {
         guard problems.isEmpty else { return false }
         defaults.set(max(1, interval), forKey: UserDefaultsKey.pingInterval)
         defaults.set(host.trimmingCharacters(in: .whitespacesAndNewlines), forKey: UserDefaultsKey.pingHost)
+        defaults.set(pingTargets.trimmingCharacters(in: .whitespaces), forKey: UserDefaultsKey.pingTargets)
         defaults.set(max(1, highPing), forKey: UserDefaultsKey.highPingThreshold)
         defaults.set(
             (activeLoss ? PingManager.PacketLossMode.active : .passive).rawValue,
