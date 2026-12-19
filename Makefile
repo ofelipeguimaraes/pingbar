@@ -24,7 +24,8 @@ clean:
 
 # Install to /Applications (requires bundle)
 install: bundle
-	cp -r PingBar.app /Applications/
+	rm -rf /Applications/PingBar.app
+	cp -R PingBar.app /Applications/
 
 # Uninstall from /Applications
 uninstall:

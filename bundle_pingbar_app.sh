@@ -35,6 +35,9 @@ fi
 # Make executable
 chmod +x "$MACOS_DIR/$APP_NAME"
 
+# Ad-hoc signature, so macOS keeps the app identity stable between builds
+codesign --force --sign - "$APP_BUNDLE"
+
 echo "Created $APP_BUNDLE"
 
 # Optional: Create a symlink for easy access
