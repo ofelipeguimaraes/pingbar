@@ -142,8 +142,8 @@ struct DialIconRenderer {
         let name = filled ? "exclamationmark.triangle.fill" : "exclamationmark.triangle"
         var config = NSImage.SymbolConfiguration(pointSize: box.height * 0.5, weight: .bold)
         if colors != .mono {
-            let color: NSColor = level == .bad ? .systemRed : .systemYellow
-            config = config.applying(.init(paletteColors: [.black, color]))
+            // Warnings are yellow, the platform convention, whatever the loss level.
+            config = config.applying(.init(paletteColors: [.black, .systemYellow]))
         }
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(config) else { return }
