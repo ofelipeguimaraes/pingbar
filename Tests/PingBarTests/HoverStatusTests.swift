@@ -16,16 +16,16 @@ final class HoverStatusTests: XCTestCase {
     func testSlowWithoutLossUsesTwoLines() {
         let status = make(164, .good, .portuguese)
         XCTAssertEqual(status.title, "Conexão lenta · 164 ms")
-        XCTAssertEqual(status.detail, "Nenhum pacote perdido (últimos 20)")
-        XCTAssertEqual(make(164, .good, .english).detail, "No packets lost (last 20)")
+        XCTAssertEqual(status.detail, "Sem perda de pacotes")
+        XCTAssertEqual(make(164, .good, .english).detail, "No packet loss")
     }
 
     func testLossIsReportedFromTheSamplesSoFar() {
         let status = make(45, .good, loss: 12.5, samples: 8, .english)
         XCTAssertEqual(status.title, "Fast connection · 45 ms")
-        XCTAssertEqual(status.detail, "Losing 12.5% of packets (last 8)")
+        XCTAssertEqual(status.detail, "Losing 12.5% of packets")
         XCTAssertEqual(make(45, .good, loss: 5, samples: 40, .portuguese).detail,
-                       "Perdendo 5,0% dos pacotes (últimos 40)")
+                       "Perdendo 5,0% dos pacotes")
     }
 
     func testNeverDescribesAGuess() {

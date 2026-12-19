@@ -46,11 +46,10 @@ struct HoverStatus: Equatable {
             if input.lossSampleCount == 0 {
                 detail = nil
             } else if input.lossPercent < 0.05 {
-                detail = L10n.format(.hoverNoLoss, input.lossSampleCount, language: language)
+                detail = t(.hoverNoLoss)
             } else {
                 detail = L10n.format(
-                    .hoverLosing, L10n.percent(input.lossPercent, language: language), input.lossSampleCount,
-                    language: language
+                    .hoverLosing, L10n.percent(input.lossPercent, language: language), language: language
                 )
             }
             return HoverStatus(
