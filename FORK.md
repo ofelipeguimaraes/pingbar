@@ -9,9 +9,9 @@ of that and changes only how it looks and feels on the Mac.
 - **The menu is too big.** Clicking the original icon opens a long menu with every statistic,
   interface, DNS resolver and DNS switcher. Here a click shows only a short status line,
   **Settings…** and **Quit**. Everything else moves into the Settings window.
-- **The icon does not look like macOS.** The original draws its own colored dot and ring. Here the
-  menu bar icon is a native SF Symbol that follows the menu bar appearance, with a single network
-  quality grade and a tooltip on hover.
+- **The icon does not look like macOS.** The original draws its own colored dot and ring. This fork
+  adds a half-dial gauge icon that follows the menu bar appearance, with a single network quality
+  grade and a tooltip on hover. The icon style is a setting: the original icon stays available.
 
 ## Rules for this fork
 
@@ -27,7 +27,7 @@ of that and changes only how it looks and feels on the Mac.
 | Change | Status | Where |
 |---|---|---|
 | Fork documentation and agent rules | Done | `FORK.md`, `AGENTS.md`, `CLAUDE.md` |
-| Native SF Symbols menu bar icon with a network quality grade and hover tooltip | Planned | `Sources/StatusIconRenderer.swift`, `Sources/PingBarApp.swift` |
+| Icon style setting: Classic (original) or Dial (half-dial gauge, mono or color variants), with a network quality grade and hover tooltip | Planned | `Sources/StatusIconRenderer.swift`, `Sources/PingBarApp.swift` |
 | Minimal menu: status line, Settings…, Quit | Planned | `Sources/PingBarApp.swift` |
 | Tabbed Settings window holding the statistics, interfaces and DNS controls | Planned | `Sources/PreferencesWindowController.swift` |
 | Own bundle identifier, so preferences never mix with the original | Planned | `Info.plist`, bundle scripts |
