@@ -129,6 +129,9 @@ final class PingManager {
         isActiveBurstInFlight = false
     }
 
+    /// When the current outage started, or nil while the network answers.
+    var offlineSince: Date? { lastPingFailedAt }
+
     var currentHost: String {
         url.host ?? url.absoluteString
     }
