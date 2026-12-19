@@ -35,7 +35,7 @@ enum L10n {
         // Settings window and tabs
         case settingsTitle, tabStatus, tabAppearance, tabNetwork, tabDNS, tabAbout
         // Status tab
-        case statusTrend, statusStats, statusLoss, statusLossCollecting, statusInterfaces
+        case statusTrend, statusStats, statusLoss, statusInterfaces
         case statusNoInterfaces, statusCurrentDNS, statusUnavailable, statusMore, statusQuit
         case statusModePassive, statusModeActive
         // Appearance tab
@@ -56,7 +56,7 @@ enum L10n {
         case aboutText
         // Hover label
         case hoverChecking, hoverFast, hoverGood, hoverSlow, hoverVerySlow
-        case hoverNoLoss, hoverLosing, hoverMeasuringLoss, hoverOffline, hoverCaptive
+        case hoverNoLoss, hoverLosing, hoverOffline, hoverOfflineDetail, hoverCaptive, hoverCaptiveDetail
     }
 
     static func text(_ key: Key, language: AppLanguage = AppLanguage.resolved()) -> String {
@@ -85,7 +85,6 @@ enum L10n {
         .statusTrend: "Trend",
         .statusStats: "avg %d ms · median %d ms · min %d ms · max %d ms",
         .statusLoss: "Packet loss %@%% · %@ · %d/%d samples",
-        .statusLossCollecting: "Packet loss: measuring · %@ · %d/%d samples",
         .statusInterfaces: "Network interfaces",
         .statusNoInterfaces: "No active interfaces",
         .statusCurrentDNS: "DNS servers",
@@ -145,11 +144,12 @@ enum L10n {
         .hoverGood: "Good connection",
         .hoverSlow: "Slow connection",
         .hoverVerySlow: "Very slow connection",
-        .hoverNoLoss: "no packet loss",
-        .hoverLosing: "losing %@%% of packets",
-        .hoverMeasuringLoss: "measuring packet loss",
-        .hoverOffline: "Offline · no response for %d s",
-        .hoverCaptive: "Wi-Fi login page detected · sign in to browse",
+        .hoverNoLoss: "No packets lost (last %d)",
+        .hoverLosing: "Losing %@%% of packets (last %d)",
+        .hoverOffline: "Offline",
+        .hoverOfflineDetail: "No response for %d s",
+        .hoverCaptive: "Wi-Fi login page detected",
+        .hoverCaptiveDetail: "Sign in to browse",
     ]
 
     static let portuguese: [Key: String] = [
@@ -163,7 +163,6 @@ enum L10n {
         .statusTrend: "Tendência",
         .statusStats: "média %d ms · mediana %d ms · mín %d ms · máx %d ms",
         .statusLoss: "Perda de pacotes %@%% · %@ · %d/%d amostras",
-        .statusLossCollecting: "Perda de pacotes: medindo · %@ · %d/%d amostras",
         .statusInterfaces: "Interfaces de rede",
         .statusNoInterfaces: "Nenhuma interface ativa",
         .statusCurrentDNS: "Servidores DNS",
@@ -223,10 +222,11 @@ enum L10n {
         .hoverGood: "Conexão boa",
         .hoverSlow: "Conexão lenta",
         .hoverVerySlow: "Conexão muito lenta",
-        .hoverNoLoss: "sem perda de pacotes",
-        .hoverLosing: "perdendo %@%% dos pacotes",
-        .hoverMeasuringLoss: "medindo a perda de pacotes",
-        .hoverOffline: "Sem internet · sem resposta há %d s",
-        .hoverCaptive: "Página de login do Wi-Fi detectada · entre para navegar",
+        .hoverNoLoss: "Nenhum pacote perdido (últimos %d)",
+        .hoverLosing: "Perdendo %@%% dos pacotes (últimos %d)",
+        .hoverOffline: "Sem internet",
+        .hoverOfflineDetail: "Sem resposta há %d s",
+        .hoverCaptive: "Página de login do Wi-Fi detectada",
+        .hoverCaptiveDetail: "Entre para navegar",
     ]
 }

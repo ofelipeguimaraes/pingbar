@@ -1,15 +1,20 @@
 import Cocoa
 
-/// Plain-language sentence shown in the hover label, plus the color of its dot.
+/// What the hover label says: a short title line, an optional detail line, and the dot color.
+/// Every sentence states something measured, never a guess.
 struct HoverStatus: Equatable {
-    let text: String
+    let title: String
+    let detail: String?
     let dotColor: NSColor
+
+    /// Both lines in one string, for accessibility and the Status tab.
+    var text: String { [title, detail].compactMap { $0 }.joined(separator: " · ") }
 
     struct Input {
         var latencyMs: Int?
         var pingStatus: PingManager.PingStatus?   // nil before the first result
         var lossPercent: Double
-        var hasEnoughLossSamples: Bool
+        var lossSampleCount: Int
         var offlineSeconds: Int
     }
 
@@ -17,14 +22,15 @@ struct HoverStatus: Equatable {
         func t(_ key: L10n.Key) -> String { L10n.text(key, language: language) }
 
         guard let status = input.pingStatus else {
-            return HoverStatus(text: t(.hoverChecking), dotColor: .systemGray)
+            return HoverStatus(title: t(.hoverChecking), detail: nil, dotColor: .systemGray)
         }
         switch status {
         case .captivePortal:
-            return HoverStatus(text: t(.hoverCaptive), dotColor: .systemPurple)
+            return HoverStatus(title: t(.hoverCaptive), detail: t(.hoverCaptiveDetail), dotColor: .systemPurple)
         case .bad:
             return HoverStatus(
-                text: L10n.format(.hoverOffline, max(0, input.offlineSeconds), language: language),
+                title: t(.hoverOffline),
+                detail: L10n.format(.hoverOfflineDetail, max(0, input.offlineSeconds), language: language),
                 dotColor: .systemGray
             )
         case .good, .warning:
@@ -36,16 +42,20 @@ struct HoverStatus: Equatable {
             case 100..<200: speed = .hoverSlow
             default: speed = .hoverVerySlow
             }
-            let loss: String
-            if !input.hasEnoughLossSamples {
-                loss = t(.hoverMeasuringLoss)
+            let detail: String?
+            if input.lossSampleCount == 0 {
+                detail = nil
             } else if input.lossPercent < 0.05 {
-                loss = t(.hoverNoLoss)
+                detail = L10n.format(.hoverNoLoss, input.lossSampleCount, language: language)
             } else {
-                loss = L10n.format(.hoverLosing, L10n.percent(input.lossPercent, language: language), language: language)
+                detail = L10n.format(
+                    .hoverLosing, L10n.percent(input.lossPercent, language: language), input.lossSampleCount,
+                    language: language
+                )
             }
             return HoverStatus(
-                text: "\(t(speed)) · \(ms) ms · \(loss)",
+                title: "\(t(speed)) · \(ms) ms",
+                detail: detail,
                 dotColor: DialIconRenderer.latencyColor(ms)
             )
         }

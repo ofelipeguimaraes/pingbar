@@ -202,7 +202,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             latencyMs: latestLatencyMs,
             pingStatus: hasPingResult ? latestPingStatus : nil,
             lossPercent: pingManager.lossTracker.lossPercent,
-            hasEnoughLossSamples: pingManager.lossTracker.hasEnoughSamples,
+            lossSampleCount: pingManager.lossTracker.sampleCount,
             offlineSeconds: offlineSeconds
         ))
     }
@@ -223,8 +223,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 lossPercent: tracker.lossPercent,
                 active: pingManager.packetLossMode == .active,
                 sampleCount: tracker.sampleCount,
-                windowSize: pingManager.packetLossWindowSize,
-                hasEnoughSamples: tracker.hasEnoughSamples
+                windowSize: pingManager.packetLossWindowSize
             ),
             interfaces: interfaces.map { $0.isEmpty ? [L10n.text(.statusNoInterfaces)] : $0 },
             dns: currentDNSSummary(from: NetworkUtilities.currentDNSResolvers())
@@ -275,18 +274,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         active: Bool,
         sampleCount: Int,
         windowSize: Int,
-        hasEnoughSamples: Bool,
         language: AppLanguage = AppLanguage.resolved()
     ) -> String {
-        guard hasEnoughSamples || sampleCount > 0 else { return "" }
+        guard sampleCount > 0 else { return "" }
         let mode = L10n.text(active ? .statusModeActive : .statusModePassive, language: language)
-        if hasEnoughSamples {
-            return L10n.format(
-                .statusLoss, L10n.percent(lossPercent, language: language), mode, sampleCount, windowSize,
-                language: language
-            )
-        }
-        return L10n.format(.statusLossCollecting, mode, sampleCount, windowSize, language: language)
+        return L10n.format(
+            .statusLoss, L10n.percent(lossPercent, language: language), mode, sampleCount, windowSize,
+            language: language
+        )
     }
 }
 

@@ -90,7 +90,6 @@ final class AppDelegateTests: XCTestCase {
                 active: false,
                 sampleCount: 19,
                 windowSize: 50,
-                hasEnoughSamples: true,
                 language: .english
             ),
             "Packet loss 31.6% · passive · 19/50 samples"
@@ -106,10 +105,9 @@ final class AppDelegateTests: XCTestCase {
                 active: true,
                 sampleCount: 1,
                 windowSize: 50,
-                hasEnoughSamples: false,
                 language: .portuguese
             ),
-            "Perda de pacotes: medindo · ativo · 1/50 amostras"
+            "Perda de pacotes 0,0% · ativo · 1/50 amostras"
         )
     }
 }
