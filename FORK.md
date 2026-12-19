@@ -29,9 +29,9 @@ of that and changes only how it looks and feels on the Mac.
 | Change | Status | Where |
 |---|---|---|
 | Fork documentation and agent rules | Done | `FORK.md`, `AGENTS.md`, `CLAUDE.md` |
-| Icon style setting: Classic (original) or Dial (half-dial gauge: needle = latency, packet-loss mark, mono or color variants) | Done | `Sources/StatusIconRenderer.swift`, `Sources/PingBarApp.swift` |
-| Hover label: a small capsule under the icon that explains it in plain words | Done | `Sources/PingBarApp.swift` |
-| Language setting: System, English or Português (Brasil), for Settings, menu and hover label | Done | `Sources/`, `Resources/*.lproj` |
+| Icon style setting: Classic (original) or Dial (half-dial gauge: needle = latency, packet-loss warning triangle; no color, colored progress or full color) | Done | `Sources/DialIconRenderer.swift`, `Sources/PingBarApp.swift` |
+| Hover label: a small capsule under the icon that explains it in plain words | Done | `Sources/HoverStatus.swift`, `Sources/HoverLabelController.swift` |
+| Language setting: System, English or Português (Brasil), for Settings, menu and hover label | Done | `Sources/Localization.swift` |
 | Minimal menu: a single Settings… item | Done | `Sources/PingBarApp.swift` |
 | Tabbed Settings window (Status, Appearance, Network, DNS, About) holding the statistics, interfaces, DNS switcher and Quit | Done | `Sources/SettingsWindowController.swift`, `Sources/PreferencesWindowController.swift` |
 | Own bundle identifier (`net.felipeguimaraes.pingbar`); settings copied from the original on first launch | Done | `Info.plist`, `Sources/SettingsMigration.swift` |
