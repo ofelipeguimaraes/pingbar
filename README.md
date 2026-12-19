@@ -1,5 +1,7 @@
 # PingBar
 
+> This is Felipe Guimarães's fork of [jedisct1/pingbar](https://github.com/jedisct1/pingbar). See [FORK.md](FORK.md) for what changes here.
+
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![macOS](https://img.shields.io/badge/macOS-12.0+-green.svg)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-6.1-orange.svg)](https://swift.org)
