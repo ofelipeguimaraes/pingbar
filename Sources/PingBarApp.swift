@@ -3,11 +3,10 @@ import Foundation
 import Security
 
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var pingManager: PingManager!
     private var settingsWindow: SettingsWindowController?
-    private var settingsMenuItem: NSMenuItem?
     private var dnsRevertedForOutage = false
     private var customDNSBeforeCaptive: String?
     private var latestLatencyMs: Int?
@@ -29,7 +28,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         )
         setupStatusButton()
         renderIcon()
-        buildMenu()
         configurePingCallbacks()
         pingManager.start()
         registerSleepWakeObservers()
@@ -38,13 +36,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         )
     }
 
-    public func menuWillOpen(_ menu: NSMenu) {
-        hoverLabel.hide()
-    }
-
     // MARK: - Settings window
 
-    @objc private func showSettings(_ sender: Any?) {
+    /// A click on the icon opens Settings; a second click closes it.
+    @objc private func statusItemClicked(_ sender: Any?) {
+        hoverLabel.hide()
+        if let window = settingsWindow?.window, window.isVisible, window.isKeyWindow {
+            window.close()
+            return
+        }
         openSettings(tab: settingsWindow?.selectedTab ?? 0)
     }
 
@@ -82,7 +82,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     /// Rebuilds every localized piece of UI after the language setting changes.
     private func languageDidChange() {
-        settingsMenuItem?.title = L10n.text(.menuSettings)
         renderIcon()
         guard let window = settingsWindow else { return }
         let tab = window.selectedTab
@@ -145,6 +144,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         guard let button = statusItem?.button else { return }
         button.imagePosition = .imageOnly
         button.toolTip = nil
+        button.target = self
+        button.action = #selector(statusItemClicked(_:))
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         hoverTracker.onEnter = { [weak self] in
             MainActor.assumeIsolated { self?.mouseEnteredIcon() }
         }
@@ -286,24 +288,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 }
 
 extension AppDelegate {
-    private func buildMenu() {
-        let menu = NSMenu()
-        menu.delegate = self
-        menu.autoenablesItems = false
-
-        let settingsItem = NSMenuItem(
-            title: L10n.text(.menuSettings),
-            action: #selector(showSettings),
-            keyEquivalent: ","
-        )
-        settingsItem.target = self
-        settingsItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        menu.addItem(settingsItem)
-
-        statusItem?.menu = menu
-        settingsMenuItem = settingsItem
-    }
-
     private func configurePingCallbacks() {
         pingManager.onPingResult = { [weak self] result in
             guard let self else { return }
