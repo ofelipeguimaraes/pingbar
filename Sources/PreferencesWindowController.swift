@@ -145,25 +145,25 @@ private extension PreferencesViewController {
         let interval = defaultDouble(
             for: UserDefaultsKey.pingInterval, fallback: 5.0)
         intervalField.stringValue = String(interval)
-        intervalField.placeholderString = "e.g. 5"
+        intervalField.placeholderString = L10n.format(.netExample, "5")
 
         styleTextField(hostField)
         let savedHost = UserDefaults.standard.string(
             forKey: UserDefaultsKey.pingHost)
         hostField.stringValue = savedHost ?? "https://www.google.com"
-        hostField.placeholderString = "e.g. https://www.google.com"
+        hostField.placeholderString = L10n.format(.netExample, "https://www.google.com")
 
         styleTextField(highPingField)
         let highPing = defaultInt(
             for: UserDefaultsKey.highPingThreshold, fallback: 200)
         highPingField.stringValue = String(highPing)
-        highPingField.placeholderString = "e.g. 200"
+        highPingField.placeholderString = L10n.format(.netExample, "200")
 
         styleTextField(customDNSField)
         let savedDNS = UserDefaults.standard.string(
             forKey: UserDefaultsKey.customDNSServer)
         customDNSField.stringValue = savedDNS ?? ""
-        customDNSField.placeholderString = "e.g. 1.1.1.1 or My Server"
+        customDNSField.placeholderString = L10n.text(.netCustomDNSPlaceholder)
 
         configurePacketLossModePopup()
         configurePacketLossFields()
@@ -190,31 +190,31 @@ private extension PreferencesViewController {
         let probeInterval = defaultDouble(
             for: UserDefaultsKey.packetLossProbeInterval, fallback: 30.0)
         packetLossProbeIntervalField.stringValue = String(probeInterval)
-        packetLossProbeIntervalField.placeholderString = "e.g. 30"
+        packetLossProbeIntervalField.placeholderString = L10n.format(.netExample, "30")
 
         styleTextField(packetLossBurstSizeField)
         let burstSize = defaultInt(
             for: UserDefaultsKey.packetLossBurstSize, fallback: 5)
         packetLossBurstSizeField.stringValue = String(burstSize)
-        packetLossBurstSizeField.placeholderString = "e.g. 5"
+        packetLossBurstSizeField.placeholderString = L10n.format(.netExample, "5")
 
         styleTextField(packetLossWindowSizeField)
         let windowSize = defaultInt(
             for: UserDefaultsKey.packetLossWindowSize, fallback: 50)
         packetLossWindowSizeField.stringValue = String(windowSize)
-        packetLossWindowSizeField.placeholderString = "e.g. 50"
+        packetLossWindowSizeField.placeholderString = L10n.format(.netExample, "50")
 
         styleTextField(packetLossWarningThresholdField)
         let warnThreshold = defaultDouble(
             for: UserDefaultsKey.packetLossWarningThreshold, fallback: 3.0)
         packetLossWarningThresholdField.stringValue = String(warnThreshold)
-        packetLossWarningThresholdField.placeholderString = "e.g. 3"
+        packetLossWarningThresholdField.placeholderString = L10n.format(.netExample, "3")
 
         styleTextField(packetLossBadThresholdField)
         let badThreshold = defaultDouble(
             for: UserDefaultsKey.packetLossBadThreshold, fallback: 10.0)
         packetLossBadThresholdField.stringValue = String(badThreshold)
-        packetLossBadThresholdField.placeholderString = "e.g. 10"
+        packetLossBadThresholdField.placeholderString = L10n.format(.netExample, "10")
     }
 
     func buildNetworkStack() -> NSStackView {

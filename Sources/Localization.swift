@@ -47,7 +47,7 @@ enum L10n {
         case netLossSection, netLossMode, netProbeInterval, netBurstSize, netWindowSize
         case netWarnThreshold, netBadThreshold, netInterfacesSection, netShowInterfaces
         case netDNSSection, netRevertDNS, netRestoreDNS, netSystemSection, netLaunchAtLogin
-        case netApply, netSaved, netModePassive, netModeActive
+        case netApply, netSaved, netModePassive, netModeActive, netExample, netCustomDNSPlaceholder
         case netInvalidHostTitle, netInvalidHostMessage, netInvalidDNSTitle, netInvalidDNSMessage
         case netInvalidThresholdTitle, netInvalidThresholdMessage
         // DNS tab
@@ -124,6 +124,8 @@ enum L10n {
         .netSystemSection: "System",
         .netLaunchAtLogin: "Launch PingBar at login",
         .netApply: "Apply",
+        .netExample: "e.g. %@",
+        .netCustomDNSPlaceholder: "e.g. 1.1.1.1 or 1.1.1.1 My Server",
         .netSaved: "Saved",
         .netModePassive: "Passive",
         .netModeActive: "Active",
@@ -200,6 +202,8 @@ enum L10n {
         .netSystemSection: "Sistema",
         .netLaunchAtLogin: "Abrir o PingBar ao iniciar a sessão",
         .netApply: "Aplicar",
+        .netExample: "ex.: %@",
+        .netCustomDNSPlaceholder: "ex.: 1.1.1.1 ou 1.1.1.1 Meu Servidor",
         .netSaved: "Salvo",
         .netModePassive: "Passivo",
         .netModeActive: "Ativo",
