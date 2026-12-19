@@ -7,8 +7,8 @@ of that and changes only how it looks and feels on the Mac.
 ## Why this fork exists
 
 - **The menu is too big.** Clicking the original icon opens a long menu with every statistic,
-  interface, DNS resolver and DNS switcher. Here a click shows only a short status line,
-  **Settings…** and **Quit**. Everything else moves into the Settings window.
+  interface, DNS resolver and DNS switcher. Here a click shows only **Settings…**. Everything else,
+  including Quit, moves into the Settings window.
 - **The icon does not look like macOS.** The original draws its own colored dot and ring. This fork
   adds a half-dial gauge icon that follows the menu bar appearance, with a single network quality
   grade and a tooltip on hover. The icon style is a setting: the original icon stays available.
@@ -29,12 +29,22 @@ of that and changes only how it looks and feels on the Mac.
 | Change | Status | Where |
 |---|---|---|
 | Fork documentation and agent rules | Done | `FORK.md`, `AGENTS.md`, `CLAUDE.md` |
-| Icon style setting: Classic (original) or Dial (half-dial gauge: needle = latency, packet-loss mark, mono or color variants) | Planned | `Sources/StatusIconRenderer.swift`, `Sources/PingBarApp.swift` |
-| Hover label: a small capsule under the icon that explains it in plain words | Planned | `Sources/PingBarApp.swift` |
-| Language setting: System, English or Português (Brasil), for Settings, menu and hover label | Planned | `Sources/`, `Resources/*.lproj` |
-| Minimal menu: status line, Settings…, Quit | Planned | `Sources/PingBarApp.swift` |
-| Tabbed Settings window holding the statistics, interfaces and DNS controls | Planned | `Sources/PreferencesWindowController.swift` |
-| Own bundle identifier, so preferences never mix with the original | Planned | `Info.plist`, bundle scripts |
+| Icon style setting: Classic (original) or Dial (half-dial gauge: needle = latency, packet-loss mark, mono or color variants) | Done | `Sources/StatusIconRenderer.swift`, `Sources/PingBarApp.swift` |
+| Hover label: a small capsule under the icon that explains it in plain words | Done | `Sources/PingBarApp.swift` |
+| Language setting: System, English or Português (Brasil), for Settings, menu and hover label | Done | `Sources/`, `Resources/*.lproj` |
+| Minimal menu: a single Settings… item | Done | `Sources/PingBarApp.swift` |
+| Tabbed Settings window (Status, Appearance, Network, DNS, About) holding the statistics, interfaces, DNS switcher and Quit | Done | `Sources/SettingsWindowController.swift`, `Sources/PreferencesWindowController.swift` |
+| Own bundle identifier (`net.felipeguimaraes.pingbar`); settings copied from the original on first launch | Done | `Info.plist`, `Sources/SettingsMigration.swift` |
+| Launch agent named after the bundle, restarted after a crash but not after Quit | Done | `Sources/LaunchAgentManager.swift` |
+| Ad-hoc signed bundle; `make install` replaces the installed app | Done | `bundle_pingbar_app.sh`, `Makefile` |
+
+## Build and install
+
+```bash
+swift test          # all tests
+make install        # release build, ad-hoc signature, replaces /Applications/PingBar.app
+open /Applications/PingBar.app
+```
 
 ## Remotes
 
